@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>福袋提醒工具 · 电脑安装教程（小白版）</title>
+<style>
+  body{font-family:"Microsoft YaHei","PingFang SC",sans-serif;max-width:860px;margin:0 auto;padding:24px 18px 60px;line-height:1.8;color:#222;background:#fafafa}
+  h1{font-size:26px;border-left:6px solid #f59e0b;padding-left:12px}
+  h2{font-size:20px;margin-top:36px;border-bottom:1px solid #e5e5e5;padding-bottom:6px}
+  h3{font-size:16px;margin-top:22px}
+  code{background:#eef0f3;color:#c7254e;padding:1px 6px;border-radius:4px;font-size:0.95em}
+  pre{background:#1e1e28;color:#e6e6f0;padding:14px 16px;border-radius:10px;overflow-x:auto;font-size:14px;line-height:1.6}
+  .note{background:#fff7e6;border-left:4px solid #f59e0b;padding:10px 14px;border-radius:6px;margin:14px 0}
+  .warn{background:#fdecec;border-left:4px solid #e5484d;padding:10px 14px;border-radius:6px;margin:14px 0}
+  .ok{background:#eafaf1;border-left:4px solid #30a46c;padding:10px 14px;border-radius:6px;margin:14px 0}
+  table{border-collapse:collapse;width:100%;margin:12px 0}
+  th,td{border:1px solid #ddd;padding:8px 10px;text-align:left;font-size:14px}
+  th{background:#f0f0f5}
+  .step{font-weight:bold;color:#b45309}
+</style>
+</head>
+<body>
+
+<h1>🎁 福袋提醒工具 · 电脑安装教程</h1>
+<p>本教程面向<b>完全不懂技术</b>的朋友。照着一步步点就行，不需要懂代码。</p>
+<p>装好后，用电脑浏览器打开一个网页，就能监控抖音直播间的福袋倒计时，到点响铃提醒你。</p>
+
+<div class="note">
+<b>先说清楚三件事：</b><br>
+1. 本工具只做<b>提醒</b>，不会自动替你抽奖，到点要自己在抖音里点。<br>
+2. 需要自己的抖音小号 Cookie 登录（教程第四步会教）。<br>
+3. 电脑需要<b>开机联网</b>才会提醒。
+</div>
+
+<h2>一、你需要准备什么</h2>
+<ul>
+  <li>一台 Windows 10 / 11 的电脑（64 位）</li>
+  <li>能正常上网</li>
+  <li>一个文件：<code>fudai-sniffer-image.tar.gz</code>（约 51 MB）</li>
+  <li>一个抖音<b>小号</b>（不要用主号，避免被抖音限流时影响主号）</li>
+  <li>大约 15 分钟时间</li>
+</ul>
+
+<h2>二、第一步：安装 Docker Desktop</h2>
+<p>Docker 相当于一个“软件运行盒子”，工具就跑在里面。它的安装和装微信差不多。</p>
+
+<h3>1. 下载</h3>
+<p>浏览器打开官网：<br>
+<code>https://www.docker.com/products/docker-desktop/</code><br>
+点击 <b>Download for Windows - AMD64</b> 下载安装包（约 500MB）。</p>
+
+<h3>2. 安装</h3>
+<ol>
+  <li>双击下载好的 <code>Docker Desktop Installer.exe</code></li>
+  <li>一路点 <b>Next</b> / <b>OK</b>，保持默认勾选（<b>Use WSL 2 instead of Hyper-V</b> 要勾上）</li>
+  <li>安装完成后点 <b>Restart</b>，电脑会重启</li>
+</ol>
+
+<h3>3. 打开 Docker Desktop</h3>
+<ol>
+  <li>重启后，桌面找到 <b>Docker Desktop</b> 图标，双击打开</li>
+  <li>第一次打开会提示登录/注册 —— 点 <b>Continue without signing in</b>（不登录也能用）</li>
+  <li>看到左上角小鲸鱼图标，左下角显示 <b>Engine running</b>（绿色）就算好了</li>
+</ol>
+
+<div class="note">
+如果提示 <b>WSL 2 installation is incomplete</b>：点提示里的链接，按提示打开管理员 PowerShell，执行 <code>wsl --install</code>，重启电脑再打开 Docker Desktop。
+</div>
+
+<h2>三、第二步：导入工具镜像</h2>
+
+<h3>1. 准备文件夹</h3>
+<p>在 D 盘（或桌面）新建一个文件夹，比如 <code>D:\fudai</code>。<br>
+把别人发给你的 <code>fudai-sniffer-image.tar.gz</code> 放进去。</p>
+
+<h3>2. 打开命令行</h3>
+<p>在 <code>D:\fudai</code> 文件夹里，按住 <b>Shift</b> 在空白处点右键 → 选 <b>在终端中打开</b>（或“在此处打开 PowerShell 窗口”）。<br>
+弹出黑色/深蓝色窗口就对了。</p>
+
+<h3>3. 输入导入命令</h3>
+<p>把下面这行复制进去，按回车：</p>
+<pre>docker load -i fudai-sniffer-image.tar.gz</pre>
+<p>等 1~2 分钟（进度条会动），看到 <code>Loaded image: fudai-sniffer:latest</code> 就是导入成功。</p>
+
+<div class="warn">
+如果提示 <code>'docker' 不是内部或外部命令</code>：说明 Docker Desktop 还没启动或没装好。先把 Docker Desktop 打开，等左下角变绿灯，再<b>重新打开</b>这个命令行窗口试一次。
+</div>
+
+<h2>四、第三步：启动工具</h2>
+<p>在同一个命令行窗口里，复制下面这行，按回车：</p>
+<pre>docker run -d --name fudai-sniffer -p 8765:8765 --restart unless-stopped -v fudai-state:/app/state fudai-sniffer:latest</pre>
+<p>会显示一长串字母数字（容器 ID），表示启动成功。</p>
+<p>然后打开浏览器（Edge / Chrome），地址栏输入：</p>
+<pre>http://localhost:8765</pre>
+<p>看到「🎁 福袋倒计时 · 多直播间」页面就大功告成了！</p>
+
+<h2>五、第四步：填抖音 Cookie（必做）</h2>
+<p>不填 Cookie 只能看普通福袋，<b>电商超级福袋必须填 Cookie 才能看到</b>。</p>
+
+<h3>1. 在电脑浏览器登录抖音</h3>
+<ol>
+  <li>Edge 打开 <code>https://live.douyin.com</code></li>
+  <li>右上角点登录 → 用抖音 App 扫码（建议用<b>小号</b>）</li>
+</ol>
+
+<h3>2. 获取 Cookie</h3>
+<ol>
+  <li>随便打开一个直播间</li>
+  <li>按键盘 <b>F12</b> 打开开发者工具</li>
+  <li>点顶部 <b>网络 / Network</b></li>
+  <li>按 <b>F5</b> 刷新页面</li>
+  <li>在过滤框里输入 <code>webcast</code></li>
+  <li>点列表里任意一条请求</li>
+  <li>右侧找到 <b>请求标头 / Request Headers</b>，往下找以 <code>cookie:</code> 开头的那一行</li>
+  <li>右键那一行 → <b>复制值</b>（内容很长）</li>
+</ol>
+
+<h3>3. 粘贴到工具里</h3>
+<ol>
+  <li>回到福袋页面，点 <b>🍪 Cookie</b> 按钮</li>
+  <li>粘贴刚刚复制的整串内容</li>
+  <li>点 <b>保存并重连</b></li>
+  <li>看到「✅ 已保存」和有效期就成功了</li>
+</ol>
+
+<div class="warn">
+<b>Cookie 等于抖音登录凭证，不要发给别人</b>。建议用不重要的<b>小号</b>。
+</div>
+
+<h2>六、第五步：添加直播间 / 自动筛选</h2>
+
+<h3>添加直播间</h3>
+<p>在顶部输入框粘贴：<br>
+- 直播间分享链接，或<br>
+- 直播间网页地址 <code>https://live.douyin.com/xxxxx</code>，或<br>
+- 房间号（数字）<br>
+然后点 <b>添加</b>。卡片会自动显示福袋标题、倒计时、推荐抽奖时间。</p>
+
+<h3>自动筛选</h3>
+<p>点 <b>🔍 自动筛选</b>，可以设置：</p>
+<ul>
+  <li><b>在线人数小于</b> N（人越少中奖概率越高）</li>
+  <li><b>一次加入</b> N 个直播间</li>
+  <li>关键词（可选，比如商品名）</li>
+  <li>定时自动筛选（可选）</li>
+</ul>
+<p>自动筛选加进来的直播间单独放在「🔍 自动筛选」分组，不会和手动添加的混在一起；连续 5 分钟没福袋会自动删除。</p>
+
+<h2>七、让电脑一直开着提醒</h2>
+<ol>
+  <li>电脑<b>必须开机联网</b>，盖子合上或休眠会停</li>
+  <li>浏览器页面要<b>保持打开</b>（关掉页面 30 秒后会自动暂停请求抖音）</li>
+  <li>想省电：页面开着就行，屏幕可以关</li>
+  <li>想让电脑一下午都监控：Windows 设置 → 系统 → 电源 → 把“睡眠”改成“从不”</li>
+</ol>
+
+<h2>八、用手机也能看</h2>
+<ol>
+  <li>确保电脑和手机连<b>同一个 WiFi</b></li>
+  <li>电脑上按 <b>Win + R</b>，输入 <code>cmd</code> 回车，再输入 <code>ipconfig</code> 回车</li>
+  <li>找到 <b>IPv4 地址</b>，例如 <code>192.168.1.23</code></li>
+  <li>手机浏览器打开 <code>http://192.168.1.23:8765</code></li>
+  <li>如果打不开：Windows 防火墙会弹窗，选 <b>允许访问</b>（专用网络）</li>
+</ol>
+
+<h2>九、常用操作</h2>
+<table>
+  <tr><th>想做什么</th><th>怎么做</th></tr>
+  <tr><td>停止工具</td><td>PowerShell 输入 <code>docker stop fudai-sniffer</code></td></tr>
+  <tr><td>重新启动</td><td><code>docker start fudai-sniffer</code></td></tr>
+  <tr><td>删除容器重装</td><td><code>docker rm -f fudai-sniffer</code> 后再执行启动命令</td></tr>
+  <tr><td>更新版本</td><td>导入新镜像后：<code>docker rm -f fudai-sniffer</code> 再启动；数据在 fudai-state 里不会丢</td></tr>
+  <tr><td>看是否在运行</td><td><code>docker ps</code> 看到 fudai-sniffer 且 Up 就算在跑</td></tr>
+  <tr><td>清空所有监控房间</td><td>页面上点「清空全部监控」</td></tr>
+</table>
+
+<h2>十、常见问题</h2>
+<table>
+  <tr><th>现象</th><th>解决</th></tr>
+  <tr><td>打不开 localhost:8765</td><td>1) Docker Desktop 打开了吗（左下角要绿色）2) 浏览器地址输对没有 3) 在 PowerShell 执行 <code>docker ps</code> 看看容器在不在</td></tr>
+  <tr><td>端口 8765 被占用</td><td>把启动命令里的 <code>-p 8765:8765</code> 改成 <code>-p 8766:8765</code>，访问 <code>http://localhost:8766</code></td></tr>
+  <tr><td>页面一直「暂无福袋」</td><td>这个直播间此刻可能真的没有福袋；电商福袋需要 Cookie 有效</td></tr>
+  <tr><td>显示自动暂停</td><td>页面关掉了，打开页面 3 秒后会自动恢复</td></tr>
+  <tr><td>看到「触发风控 / 操作过于频繁」</td><td>抖音限制了，等 30 分钟~几小时自动恢复；别再挂太多房间</td></tr>
+  <tr><td>Cookie 过期</td><td>重新按第五步获取一次 Cookie，粘贴保存</td></tr>
+  <tr><td>页面文字显示不全/旧页面</td><td>按 Ctrl + F5 强制刷新</td></tr>
+</table>
+
+<div class="ok">
+<b>新手建议：</b>先只监控 1~2 个常看的直播间，低频和自动暂停都保持「开」。稳定了再慢慢加。
+</div>
+
+</body>
+</html>

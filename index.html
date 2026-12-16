@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0f">
+<title>福袋倒计时 · 多直播间</title>
+<style>
+  :root{--bg:#0a0a0f;--card:#14141c;--card2:#1b1b26;--fg:#e9e9f0;--dim:#8b8b9e;
+        --ok:#35d07f;--warn:#f0b429;--bad:#ef4b6b;--acc:#6c7bff}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+       padding:14px 12px 40px;min-height:100vh}
+  h1{font-size:17px;margin:0 0 2px;font-weight:700;letter-spacing:.5px}
+  .sub{color:var(--dim);font-size:12px;margin-bottom:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--bad);display:inline-block}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .row{display:flex;gap:8px;margin-bottom:10px}
+  input{flex:1;min-width:0;background:var(--card);border:1px solid #262634;color:var(--fg);
+        border-radius:10px;padding:12px;font-size:14px;outline:none}
+  input:focus{border-color:var(--acc)}
+  button{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:12px 16px;font-size:14px;font-weight:600;cursor:pointer}
+  button.ghost{background:var(--card2);color:var(--dim);font-weight:500}
+  button:active{transform:scale(.97)}
+  #cookiewarn{display:none;background:rgba(240,180,41,.12);color:#f0b429;border:1px solid rgba(240,180,41,.35);
+              border-radius:10px;padding:10px 12px;font-size:12.5px;margin-bottom:10px;line-height:1.5}
+  #err{display:none;background:rgba(239,75,107,.12);color:var(--bad);border:1px solid rgba(239,75,107,.35);
+       border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:10px}
+  .cards{display:flex;flex-direction:column;gap:10px}
+  .card{background:var(--card);border:1px solid #232331;border-radius:14px;padding:12px 14px;position:relative;overflow:hidden}
+  .card.alarm{border-color:var(--bad);background:linear-gradient(0deg,rgba(239,75,107,.16),rgba(239,75,107,.06));
+              animation:pulse .7s infinite alternate}
+  @keyframes pulse{to{box-shadow:0 0 0 2px rgba(239,75,107,.5) inset}}
+  .chead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+  .rid{flex:1;min-width:0;font-size:13px;color:#c9c9d6}
+  .badge{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--card2);color:var(--dim);white-space:nowrap}
+  .badge.ok{color:var(--ok);background:rgba(53,208,127,.12)}
+  .badge.bad{color:var(--bad);background:rgba(239,75,107,.12)}
+  .badge.warn{color:var(--warn);background:rgba(240,180,41,.12)}
+  .gift{font-size:13px;color:var(--warn);margin:2px 0 6px;line-height:1.45}
+  .gift b{color:#ffd76e}
+  .kw{display:inline-block;margin-top:4px;font-size:12px;color:var(--acc);background:rgba(108,123,255,.12);
+      border:1px dashed rgba(108,123,255,.4);border-radius:8px;padding:3px 8px;cursor:pointer}
+  .cd{font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,monospace;font-size:34px;font-weight:700;
+      letter-spacing:1px;line-height:1.1;margin-top:4px}
+  .cd small{font-size:17px;color:var(--dim);font-weight:600}
+  .cd.soon{color:var(--warn)}
+  .cd.hot{color:var(--bad)}
+  .bar{height:4px;background:#22222e;border-radius:99px;overflow:hidden;margin-top:8px}
+  .bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--ok));transition:width .25s linear}
+  .rm{position:absolute;right:10px;bottom:6px;background:transparent;color:#55556a;font-size:11px;padding:2px 4px;z-index:2}
+  .roomlink{color:#c9c9d6;text-decoration:none;display:block;min-width:0;
+            white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .roomlink:hover{color:var(--acc)}
+  .roomlink .opentip{font-size:11px;color:var(--acc);opacity:.75;margin-left:4px}
+  .btn-go{margin-left:6px;background:var(--acc);color:#fff;border:0;border-radius:8px;
+          padding:3px 9px;font-size:12px;font-weight:600;cursor:pointer;vertical-align:middle}
+  .btn-go:active{transform:scale(.96)}
+  @media (max-width:420px){
+    .roomlink .opentip{display:none}
+    .rid{font-size:12.5px}
+  }
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;align-items:center;
+         justify-content:center;padding:16px;z-index:120}
+  .modal.show{display:flex}
+  .mbox{background:var(--card);border:1px solid #2a2a3a;border-radius:14px;padding:16px;
+        width:100%;max-width:520px}
+  .mbox h3{margin:0 0 8px;font-size:15px}
+  .mhint{font-size:12px;color:#8b8b9e;line-height:1.5;margin-bottom:10px}
+  .mbox textarea{width:100%;height:150px;background:#12121a;border:1px solid #2a2a3a;border-radius:10px;
+                 color:#d7d7e2;font-size:12px;padding:10px;resize:vertical;line-height:1.4}
+  .mmsg{font-size:12px;color:#8b8b9e;margin:8px 0 12px;word-break:break-all}
+  .mbtns{display:flex;gap:10px}
+  .mbtns button{flex:1;padding:10px;border-radius:10px;border:0;background:var(--acc);color:#fff;font-size:14px}
+  .mbtns .ghost{background:transparent;border:1px solid #2a2a3a;color:#9a9ab0}
+  .srow{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;color:#c9c9d6}
+  .srow label{flex:0 0 auto;min-width:110px;color:#8b8b9e}
+  .srow input{flex:1;min-width:0;background:#12121a;border:1px solid #2a2a3a;border-radius:8px;
+              color:#d7d7e2;padding:8px 10px;font-size:13px}
+  .sech{font-size:12px;color:#8b8b9e;margin:14px 0 8px;padding-left:2px;letter-spacing:.5px}
+  .jtoast{position:fixed;left:12px;right:12px;bottom:16px;display:none;align-items:center;gap:8px;
+          background:#1b1b28;border:1px solid #2f2f42;border-radius:12px;padding:10px 12px;
+          box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:99;font-size:13px}
+  .jtoast .jt-txt{flex:1;color:#c9c9d6}
+  .jtoast button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:12px}
+  .jtoast button[data-a="x"]{background:transparent;color:#7a7a90;font-size:16px;padding:0 4px}
+  .durtag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;
+          background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.35);
+          vertical-align:middle}
+  .drawhint{display:block;font-size:11.5px;color:#9aa8ff;margin-top:3px}
+  .empty{color:var(--dim);text-align:center;padding:26px 10px;font-size:13px;border:1px dashed #24242f;border-radius:14px}
+  .logs{margin-top:16px}
+  .logs h2{font-size:13px;color:var(--dim);margin:0 0 6px;font-weight:600;cursor:pointer}
+  #logbox{max-height:190px;overflow:auto;background:#0e0e15;border:1px solid #1e1e29;border-radius:12px;
+          padding:8px 10px;font-size:11.5px;font-family:ui-monospace,Menlo,monospace;color:#8a8a9e;line-height:1.7}
+  #logbox div.gift{color:var(--warn);font-family:inherit;font-size:11.5px}
+  #logbox div.ok{color:var(--ok)}
+  .foot{margin-top:14px;color:#4a4a5a;font-size:11px;text-align:center;line-height:1.7}
+</style>
+</head>
+<body>
+  <h1>🎁 福袋倒计时 · 多直播间</h1>
+  <div class="sub">
+    <span class="dot" id="dot"></span><span id="connText" title="页面与后台服务（192.168.0.110:8765）的连接状态，不代表抖音直播间连接">服务器连接中…</span>
+    <span>·</span><span>服务器时间 <span id="sclock">--:--:--</span></span>
+  </div>
+
+  <div class="row">
+    <input id="room" placeholder="粘分享链接 / 房间号，如 7719036829026044712">
+    <button id="add">添加</button>
+  </div>
+  <div class="row">
+    <button class="ghost" id="clearAll" style="flex:1">清空全部监控</button>
+  </div>
+
+  <div class="row">
+    <button class="ghost" id="scanBtn" style="flex:1">🔍 自动筛选</button>
+    <button class="ghost" id="cookieBtn" style="flex:1">🍪 Cookie</button>
+  </div>
+
+  <div id="scanModal" class="modal">
+    <div class="mbox">
+      <h3>自动筛选有超级福袋的直播间</h3>
+      <div class="mhint">从抖音推荐流里找「在线人数少 + 有电商超级福袋」的直播间，自动加入单独的「自动筛选」分组。</div>
+      <div class="srow"><label>在线人数小于</label><input id="scMax" type="number" min="1" value="100"></div>
+      <div class="srow"><label>一次加入</label><input id="scLimit" type="number" min="1" value="3"><span>个直播间</span></div>
+      <div class="srow"><label>关键词（可选）</label><input id="scKw" type="text" placeholder="例如：狼蛛 或 留空=不限"></div>
+      <div class="srow"><label>定时自动筛选</label>
+        <input id="scEnabled" type="checkbox" style="width:auto;flex:none">
+        <span>每</span><input id="scIv" type="number" min="1" value="5" style="width:70px"><span>分钟</span>
+      </div>
+      <div id="scanMsg" class="mmsg">状态：读取中…</div>
+      <div class="mbtns">
+        <button id="scRun">立即筛选</button>
+        <button id="scSave" class="ghost">保存设置</button>
+      </div>
+      <div class="mbtns" style="margin-top:8px">
+        <button id="scClear" class="ghost">清空自动筛选的直播间</button>
+        <button id="scClose" class="ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="cookieModal" class="modal">
+    <div class="mbox">
+      <h3>设置抖音 Cookie</h3>
+      <div class="mhint">从浏览器 F12 → Network → 任意 douyin 请求 → 复制 Request Headers 里的 <b>cookie</b> 整行贴进来。<br>
+        只需要带 <b>sid_guard</b>（判断有效期）和登录态字段；整段粘贴也行。</div>
+      <textarea id="cookieText" placeholder="ttwid=1%7C...; passport_csrf_token=...; sid_guard=...%7C1797237722%7C5184000%7C...; ..."></textarea>
+      <div id="cookieMsg" class="mmsg">当前：读取中…</div>
+      <div class="mbtns">
+        <button id="cookieSave">保存并重连</button>
+        <button id="cookieClose" class="ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="cookiewarn"></div>
+  <div id="err"></div>
+  <div class="cards" id="cards"><div class="empty">还没有监控的直播间<br>把直播间分享链接或房间号填到上面</div></div>
+
+  <div class="logs">
+    <h2 id="logtoggle">运行日志 ▾</h2>
+    <div id="logbox"></div>
+  </div>
+
+  <div class="foot">
+    匿名可见普通福袋；「超级福袋」需登录态 Cookie。<br>
+    倒计时按服务器时间校准，最后 10 秒每秒提示，开奖时连响。
+  </div>
+
+<script>
+"use strict";
+var S = {
+  jumped: {}, lastJump: 0, rooms: [], ws: null, offset: 0, srvOffset: 0, actx: null,
+          ringing: {}, beeped: {}, raf: 0, alarmOn: null };
+
+function $(id){ return document.getElementById(id); }
+var el = { dot:$('dot'), connText:$('connText'), sclock:$('sclock'), room:$('room'),
+           add:$('add'), clearAll:$('clearAll'), err:$('err'), cards:$('cards'),
+           logbox:$('logbox'), logtoggle:$('logtoggle') };
+
+/* ---------- 时间 ---------- */
+function now(){ return Date.now() + S.offset + S.srvOffset; }
+function pad(n){ return (n<10?'0':'')+n; }
+function hm(ms){ var d=new Date(ms); return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds()); }
+
+/* ---------- 声音 / 震动 ---------- */
+function initAudio(){
+  try{
+    if(!S.actx){ var AC = window.AudioContext || window.webkitAudioContext; if(AC) S.actx = new AC(); }
+    if(S.actx && S.actx.state === 'suspended') S.actx.resume();
+  }catch(e){}
+}
+function beep(freq, dur, vol){
+  if(!S.actx || S.actx.state !== 'running') return;
+  try{
+    var t = S.actx.currentTime, o = S.actx.createOscillator(), g = S.actx.createGain();
+    o.type = 'square'; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(S.actx.destination); o.start(t); o.stop(t + dur);
+  }catch(e){}
+}
+function vibrate(p){ if(navigator.vibrate){ try{ navigator.vibrate(p); }catch(e){} } }
+
+/* ---------- 日志 ---------- */
+function logLine(text, cls){
+  var d = document.createElement('div');
+  if(cls) d.className = cls;
+  else if(text.indexOf('🎁') >= 0) d.className = 'gift';
+  else if(text.indexOf('成功') >= 0 || text.indexOf('握手') >= 0) d.className = 'ok';
+  d.textContent = text;
+  el.logbox.appendChild(d);
+  while(el.logbox.childNodes.length > 120) el.logbox.removeChild(el.logbox.firstChild);
+  el.logbox.scrollTop = el.logbox.scrollHeight;
+}
+
+/* ---------- 卡片 ---------- */
+/* ---------- 跳转 URL ---------- */
+// 抖音 App deep link：snssdk1128 是抖音的 scheme，web_rid 就是直播间短号
+function buildAppUrl(roomKey, roomId, webRid, authorId){
+  var key = String(roomKey || '');
+  var inner = String(roomId || '');
+  if(!inner && key.length > 13) inner = key;      // 长号本身就是内部 room_id
+  if(inner){
+    // 必须用内部 room_id（19 位）；传 web_rid 会提示「无此直播间」
+    var u = 'snssdk1128://live?room_id=' + encodeURIComponent(inner);
+    if(authorId) u += '&user_id=' + encodeURIComponent(authorId);
+    return u + '&refer=web';
+  }
+  var rid = String(webRid || (key.length <= 13 ? key : ''));
+  if(rid){
+    var u2 = 'snssdk1128://live?web_rid=' + encodeURIComponent(rid);
+    if(authorId) u2 += '&user_id=' + encodeURIComponent(authorId);
+    return u2 + '&refer=web';
+  }
+  return 'https://live.douyin.com/' + key;
+}
+
+function buildWebUrl(roomKey, roomId, webRid){
+  var key = String(roomKey || '');
+  var inner = String(roomId || '');
+  if(!inner && key.length > 13) inner = key;
+  // 官方分享页：手机上会唤起 App，电脑上退回网页
+  if(inner) return 'https://webcast.amemv.com/douyin/webcast/reflow/' + inner;
+  var rid = String(webRid || (key.length <= 13 ? key : ''));
+  return rid ? 'https://live.douyin.com/' + rid : 'https://live.douyin.com/' + key;
+}
+// 先尝试拉起 App，1.2 秒后若还在本页就退回网页版
+function showJumpFallback(webUrl, roomId){
+  var box = document.getElementById('jumpToast');
+  if(!box){
+    box = document.createElement('div');
+    box.id = 'jumpToast';
+    box.className = 'jtoast';
+    document.body.appendChild(box);
+  }
+  box.innerHTML = '<span class="jt-txt">没能打开抖音 App</span>' +
+    '<button type="button" data-a="web">网页打开</button>' +
+    '<button type="button" data-a="copy">复制房间</button>' +
+    '<button type="button" data-a="x">×</button>';
+  box.style.display = 'flex';
+  box.querySelector('[data-a="web"]').onclick = function(){
+    window.open(webUrl, '_blank', 'noopener'); box.style.display = 'none';
+  };
+  box.querySelector('[data-a="copy"]').onclick = function(){
+    if(navigator.clipboard) navigator.clipboard.writeText('抖音直播间 ' + (roomId || ''));
+    logLine('已复制房间信息，去抖音搜索粘贴', 'ok'); box.style.display = 'none';
+  };
+  box.querySelector('[data-a="x"]').onclick = function(){ box.style.display = 'none'; };
+  clearTimeout(showJumpFallback._t);
+  showJumpFallback._t = setTimeout(function(){ box.style.display = 'none'; }, 15000);
+}
+
+/* 只尝试唤起抖音 App；不自动跳网页版 */
+function manualJump(app, web, roomId, name){
+  logLine('正在打开抖音 App：' + (name || roomId), 'ok');
+  var left = false;
+  document.addEventListener('visibilitychange', function once(){ left = true; }, {once: true});
+  try { location.href = app; } catch(e){}
+  // 没跳走 → 说明没装 App 或被浏览器拦了，提示一下（不自动打开网页）
+  setTimeout(function(){
+    if (left || document.visibilityState === 'hidden') return;
+    showJumpFallback(web, roomId);
+  }, 1600);
+}
+
+/* 点卡片/去参与：有手势，直接走 manualJump */
+function openRoom(appUrl, webUrl, roomId, name){
+  manualJump(appUrl, webUrl, roomId, name);
+}
+
+/* ---------- 排序：先开奖的排上面，没有福袋的排最后 ---------- */
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"]/g, function(ch){
+    return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch];
+  });
+}
+
+function ensureCard(r){
+  var id = 'c_' + r.room;
+  var c = document.getElementById(id);
+  if(c) return c;
+  var d = document.createElement('div');
+  d.className = 'card';
+  d.id = id;
+  d.innerHTML =
+    '<div class="chead"><span class="rid"></span><span class="badge"></span></div>' +
+    '<div class="gift"></div>' +
+    '<div class="cd">--:--<small>.--</small></div>' +
+    '<div class="bar"><i></i></div>' +
+    '<button class="rm" type="button" title="移除">移除</button>';
+  var parent = document.getElementById(r.auto ? 'cardsAuto' : 'cardsManual') || el.cards;
+  parent.appendChild(d);
+  return d;
+}
+
+function drawHint(m){
+  if(m >= 15) return '建议抽奖：刚发出秒点（14:55前）/ 剩 3:00 / 剩 0:50';
+  if(m >= 10) return '建议抽奖：剩 3:00 和剩 2:00 左右';
+  if(m >= 5)  return '建议抽奖：剩 2:50 和准点剩 1:00';
+  if(m >= 3)  return '建议抽奖：剩 32~39 秒之间';
+  return '';
+}
+
+function paintRoom(r){
+  var c = ensureCard(r);
+  var roomId = String(r.room || '');
+  var innerId = r.room_id || '';
+  var appUrl = buildAppUrl(roomId, innerId, r.web_rid, r.author_id);
+  c.dataset.app = appUrl;
+  c.dataset.room = roomId;
+  c.dataset.web = buildWebUrl(roomId, innerId, r.web_rid);
+  if(r.name) c.dataset.name = r.name;
+  var label = c.dataset.name || ('房间 ' + roomId);
+  c.querySelector('.rid').innerHTML =
+    '<a class="roomlink" href="' + appUrl + '" title="房间号 ' + roomId + '">' +
+    esc(label) + ' <span class="opentip">↗ 打开直播间</span></a>';
+
+  var b = c.querySelector('.badge');
+  var st = r.status || '';
+  b.textContent = st || '—';
+  b.className = 'badge' + (st.indexOf('已连接') >= 0 ? ' ok'
+              : (st.indexOf('失败') >= 0 || st.indexOf('未开播') >= 0 ? ' bad'
+              : (st.indexOf('连接') >= 0 ? ' warn' : '')));
+
+  var g = c.querySelector('.gift');
+  if(r.luckybox){
+    var dmin = r.luckybox.duration_min;
+    var html = '🎁 <b>' + esc(r.luckybox.title || '福袋') + '</b>';
+    if(dmin) html += ' <span class="durtag">' + dmin + '分钟福袋</span>';
+    html += ' <button class="btn-go" type="button">去参与 ↗</button>';
+    if(r.luckybox.kind === 'lottery') html += ' · 超级福袋';
+    var hint = drawHint(dmin);
+    if(hint) html += '<br><span class="drawhint">⏱ ' + hint + '</span>';
+    if(r.luckybox.keyword){
+      html += '<br><span class="kw" data-kw="' + esc(r.luckybox.keyword) + '">口令：' +
+              esc(r.luckybox.keyword) + '（点我复制）</span>';
+    }
+    g.innerHTML = html;
+    var go = g.querySelector('.btn-go');
+    if(go) go.onclick = function(ev){
+      ev.stopPropagation();
+      openRoom(c.dataset.app, c.dataset.web, c.dataset.room, c.dataset.name);
+    };
+    var kw = g.querySelector('.kw');
+    if(kw) kw.onclick = function(ev){
+      ev.stopPropagation();
+      var v = kw.getAttribute('data-kw');
+      if(navigator.clipboard) navigator.clipboard.writeText(v);
+      logLine('已复制口令：' + v, 'ok');
+    };
+  }else{
+    g.innerHTML = '<span style="color:#4f4f60">暂无福袋</span>';
+  }
+
+  var rm = c.querySelector('.rm');
+  if(rm) rm.onclick = function(ev){
+    ev.stopPropagation();
+    fetch('/api/remove?room=' + encodeURIComponent(r.room), {method: 'POST'}).catch(function(){});
+  };
+  c.onclick = function(ev){
+    if(ev.target.closest('.rm, .kw, .btn-go, .roomlink')) return;
+    openRoom(c.dataset.app, c.dataset.web, c.dataset.room, c.dataset.name);
+  };
+  c.style.cursor = 'pointer';
+  return c;
+}
+
+function sortKey(r){
+  var lb = r.luckybox;
+  return lb && lb.win_at ? lb.win_at : Number.MAX_SAFE_INTEGER;
+}
+function sortedRooms(){
+  return S.rooms.slice().sort(function(a, b){
+    var ka = sortKey(a), kb = sortKey(b);
+    if(ka !== kb) return ka - kb;
+    return String(a.room).localeCompare(String(b.room));
+  });
+}
+function reorderCards(){
+  if(!S.rooms.length) return;
+  var sigs = [];
+  ['cardsManual', 'cardsAuto'].forEach(function(gid){
+    var box = document.getElementById(gid);
+    if(!box) return;
+    var list = S.rooms.filter(function(r){
+      return (r.auto ? 'cardsAuto' : 'cardsManual') === gid;
+    });
+    list.sort(function(a,b){
+      var ka = sortKey(a), kb = sortKey(b);
+      return ka !== kb ? ka - kb : String(a.room).localeCompare(String(b.room));
+    });
+    var sig = gid + ':' + list.map(function(r){ return r.room; }).join(',');
+    sigs.push(sig);
+    if(sig === S['ord_' + gid]) return;
+    S['ord_' + gid] = sig;
+    list.forEach(function(r){
+      var c = document.getElementById('c_' + r.room);
+      if(c) box.appendChild(c);
+    });
+  });
+  S.cardOrder = sigs.join('|');
+}
+
+function renderCards(){
+  el.cards.innerHTML = '';
+  if(!S.rooms.length){
+    el.cards.innerHTML = '<div class="empty">还没有监控的直播间<br>把直播间分享链接或房间号填到上面</div>';
+    return;
+  }
+  var man = S.rooms.filter(function(r){ return !r.auto; });
+  var auto = S.rooms.filter(function(r){ return r.auto; });
+  function build(title, list, id){
+    if(!list.length) return;
+    var h = document.createElement('div');
+    h.className = 'sech';
+    h.textContent = title + '（' + list.length + '）';
+    el.cards.appendChild(h);
+    var box = document.createElement('div');
+    box.id = id; box.className = 'cgroup';
+    el.cards.appendChild(box);
+    list.sort(function(a,b){
+      var ka = sortKey(a), kb = sortKey(b);
+      return ka !== kb ? ka - kb : String(a.room).localeCompare(String(b.room));
+    });
+    for(var i=0;i<list.length;i++) paintRoom(list[i]);
+  }
+  build('手动添加', man, 'cardsManual');
+  build('🔍 自动筛选', auto, 'cardsAuto');
+  S.cardOrder = '';
+  reorderCards();
+}
+
+/* ---------- 倒计时主循环 ---------- */
+function tick(){
+  var t = now(), changed = false;
+  reorderCards();
+  for(var i=0;i<S.rooms.length;i++){
+    var r = S.rooms[i], c = document.getElementById('c_' + r.room);
+    if(!c || !r.luckybox) continue;
+    var lb = r.luckybox;
+    var left = Math.round(lb.win_at * 1000 - t);   // ms
+    var cd = c.querySelector('.cd'), bar = c.querySelector('.bar > i');
+    if(left > 0){
+      if(c.classList.contains('alarm')){ c.classList.remove('alarm'); S.ringing[r.room] = 0; }
+      var total = Math.max(1, (lb.win_at - (lb.win_at - (lb.delay || 0))) * 1000);
+      var m = Math.floor(left/60000), s2 = Math.floor(left%60000/1000), cs = Math.floor(left%1000/10);
+      cd.innerHTML = pad(m) + ':' + pad(s2) + '<small>.' + pad(cs) + '</small>';
+      cd.className = 'cd' + (left < 10000 ? ' hot' : (left < 60000 ? ' soon' : ''));
+      var pct = Math.max(0, Math.min(100, (lb.delay > 0 ? (left / (lb.delay*1000)) * 100 : 0)));
+      bar.style.width = pct.toFixed(1) + '%';
+      var sec = Math.ceil(left/1000);
+      if(sec <= 10 && sec > 0 && S.beeped[r.room] !== sec){
+        S.beeped[r.room] = sec;
+        beep(sec <= 3 ? 1200 : 880, 0.08, 0.3);
+        vibrate(sec <= 3 ? [60,40,60] : 30);
+      }
+    }else{
+      cd.innerHTML = '00:00<small>.00</small>';
+      cd.className = 'cd hot';
+      bar.style.width = '0%';
+      if(!S.ringing[r.room]){
+        S.ringing[r.room] = 1;
+        c.classList.add('alarm');
+        if(S.alarmOn !== r.room){ S.alarmOn = r.room; ring(r.room); }
+      }
+    }
+  }
+  S.raf = requestAnimationFrame(tick);
+}
+function ring(room){
+  var n = 0;
+  var b = setInterval(function(){
+    beep(1400, 0.12, 0.45); vibrate([200,100,200,100,400]);
+    if(++n >= 10 || !S.ringing[room]) clearInterval(b);
+  }, 350);
+}
+
+/* ---------- 后端交互 ---------- */
+function showErr(msg){
+  if(!msg){ el.err.style.display = 'none'; return; }
+  el.err.textContent = msg; el.err.style.display = 'block';
+  setTimeout(function(){ el.err.style.display = 'none'; }, 5000);
+}
+function addRoom(){
+  var v = el.room.value.trim();
+  if(!v){ showErr('请输入直播间链接或房间号'); return; }
+  initAudio();
+  fetch('/api/add?url=' + encodeURIComponent(v), {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if(!j.ok){ showErr(j.msg || '添加失败'); return; }
+      el.room.value = '';
+      logLine('已添加房间 ' + j.room, 'ok');
+      refresh();
+    })
+    .catch(function(){ showErr('后端无响应'); });
+}
+function paintCookie(cs){
+  var w = document.getElementById('cookiewarn');
+  if(!cs || !cs.configured){ w.style.display='block';
+    w.textContent='⚠️ 未配置登录 Cookie：只能看到普通福袋，超级福袋/品牌福袋看不到。'; return; }
+  if(cs.expired){ w.style.display='block';
+    w.textContent='⚠️ 登录 Cookie 已失效（' + (cs.expire_text||'') + '）：超级福袋/部分直播间的福袋会抓不到，请更新 DOUYIN_COOKIE 后重启容器。'; return; }
+  w.style.display='none';
+}
+function refresh(){
+  fetch('/api/status').then(function(r){ return r.json(); }).then(function(d){
+    if(d.server_time){ S.srvOffset = d.server_time * 1000 - Date.now(); el.sclock.textContent = hm(Date.now() + S.srvOffset); }
+    if(d.rooms){ S.rooms = d.rooms; renderCards(); }
+    paintCookie(d.cookie);
+  }).catch(function(){});
+}
+
+el.add.onclick = addRoom;
+el.room.onkeydown = function(e){ if(e.key === 'Enter') addRoom(); };
+/* ---------- 自动筛选 ---------- */
+function scanVals(){
+  return {
+    max_viewers: document.getElementById('scMax').value || 100,
+    limit: document.getElementById('scLimit').value || 3,
+    keyword: encodeURIComponent(document.getElementById('scKw').value || ''),
+    enabled: document.getElementById('scEnabled').checked ? '1' : '0',
+    interval_min: document.getElementById('scIv').value || 5
+  };
+}
+function scanMsgShow(t){ document.getElementById('scanMsg').textContent = '状态：' + t; }
+function scanPoll(){
+  fetch('/api/scan/status').then(function(r){ return r.json(); }).then(function(d){
+    var st = d.state || {};
+    if(d.config && document.getElementById('scMax') !== document.activeElement){
+      // 不覆盖正在输入的值
+    }
+    scanMsgShow(st.running ? '正在筛选…' : (st.last || '尚未筛选'));
+    if(st.running) setTimeout(scanPoll, 1500);
+  }).catch(function(){});
+}
+function openScan(){
+  document.getElementById('scanModal').classList.add('show');
+  scanMsgShow('读取中…');
+  fetch('/api/scan/status').then(function(r){ return r.json(); }).then(function(d){
+    var c = d.config || {}, st = d.state || {};
+    document.getElementById('scMax').value = c.max_viewers || 100;
+    document.getElementById('scLimit').value = c.limit || 3;
+    document.getElementById('scKw').value = c.keyword || '';
+    document.getElementById('scEnabled').checked = !!c.enabled;
+    document.getElementById('scIv').value = c.interval_min || 5;
+    scanMsgShow(st.running ? '正在筛选…' : (st.last || '尚未筛选'));
+    if(st.running) setTimeout(scanPoll, 1500);
+  }).catch(function(){});
+}
+function scanSave(){
+  var v = scanVals();
+  return fetch('/api/scan/config?max_viewers=' + v.max_viewers + '&limit=' + v.limit +
+               '&keyword=' + v.keyword + '&enabled=' + v.enabled +
+               '&interval_min=' + v.interval_min, {method: 'POST'})
+    .then(function(r){ return r.json(); });
+}
+document.getElementById('scanBtn').onclick = openScan;
+document.getElementById('scClose').onclick = function(){
+  document.getElementById('scanModal').classList.remove('show');
+};
+document.getElementById('scanModal').onclick = function(ev){
+  if(ev.target.id === 'scanModal') this.classList.remove('show');
+};
+document.getElementById('scSave').onclick = function(){
+  scanSave().then(function(d){
+    if(d.ok) logLine('自动筛选设置已保存（人数<' + d.config.max_viewers +
+      '，一次' + d.config.limit + '个，定时' + (d.config.enabled ? '开' : '关') + '）', 'ok');
+    scanMsgShow('设置已保存');
+  }).catch(function(){ scanMsgShow('保存失败'); });
+};
+document.getElementById('scRun').onclick = function(){
+  var btn = this;
+  scanSave().then(function(){
+    return fetch('/api/scan/now', {method: 'POST'});
+  }).then(function(){
+    btn.disabled = true; btn.textContent = '筛选中…';
+    scanMsgShow('正在筛选，请稍候（约 20 秒）…');
+    setTimeout(function(){
+      btn.disabled = false; btn.textContent = '立即筛选';
+      scanPoll();
+    }, 2500);
+  }).catch(function(){
+    btn.disabled = false; btn.textContent = '立即筛选';
+    scanMsgShow('启动失败');
+  });
+};
+document.getElementById('scClear').onclick = function(){
+  if(!confirm('清空所有自动筛选加入的直播间？（手动添加的不受影响）')) return;
+  fetch('/api/clear_auto', {method: 'POST'}).then(function(r){ return r.json(); }).then(function(d){
+    logLine('已清空自动筛选的直播间：' + (d.removed || 0) + ' 个', 'ok');
+    scanMsgShow('已清空 ' + (d.removed || 0) + ' 个自动筛选的直播间');
+  }).catch(function(){ scanMsgShow('清空失败'); });
+};
+
+/* ---------- Cookie 设置 ---------- */
+function openCookie(){
+  var m = document.getElementById('cookieModal');
+  m.classList.add('show');
+  document.getElementById('cookieMsg').textContent = '当前：读取中…';
+  fetch('/api/cookie').then(function(r){ return r.json(); }).then(function(d){
+    document.getElementById('cookieMsg').textContent =
+      '当前：' + (d.configured ? (d.expired ? '已过期（' + d.expire_text + '）' : '有效，' + d.expire_text)
+                              : '未配置（只能看普通福袋）');
+  }).catch(function(){});
+}
+document.getElementById('cookieBtn').onclick = openCookie;
+document.getElementById('cookieClose').onclick = function(){
+  document.getElementById('cookieModal').classList.remove('show');
+};
+document.getElementById('cookieModal').onclick = function(ev){
+  if(ev.target.id === 'cookieModal') this.classList.remove('show');
+};
+document.getElementById('cookieSave').onclick = function(){
+  var raw = (document.getElementById('cookieText').value || '').trim();
+  if(!raw){ alert('请先粘贴 Cookie'); return; }
+  raw = raw.replace(/^DOUYIN_COOKIE\s*=\s*/i, '').replace(/^['"]|['"]$/g, '');
+  var btn = this;
+  btn.disabled = true; btn.textContent = '保存中…';
+  fetch('/api/cookie', {method:'POST', headers:{'Content-Type':'text/plain'}, body: raw})
+    .then(function(r){ return r.json().then(function(d){ d._code = r.status; return d; }); })
+    .then(function(d){
+      btn.disabled = false; btn.textContent = '保存并重连';
+      if(!d.ok){
+        document.getElementById('cookieMsg').textContent = '保存失败：' + (d.msg || '未知错误');
+        return;
+      }
+      var c = d.cookie || {};
+      document.getElementById('cookieMsg').textContent =
+        '已保存：' + (c.expired ? '⚠️ 仍已过期（' + (c.expire_text || '') + '）'
+                                : '✅ ' + (c.expire_text || '已生效'));
+      document.getElementById('cookieText').value = '';
+      logLine('Cookie 已更新，正在用新 Cookie 重连直播间', 'ok');
+      setTimeout(function(){ document.getElementById('cookieModal').classList.remove('show'); refresh(); }, 1200);
+    })
+    .catch(function(e){
+      btn.disabled = false; btn.textContent = '保存并重连';
+      document.getElementById('cookieMsg').textContent = '请求失败：' + e;
+    });
+};
+
+el.clearAll.onclick = function(){
+  if(!confirm('清空全部监控房间？')) return;
+  fetch('/api/clear', {method:'POST'}).then(function(){
+    S.rooms = []; renderCards(); logLine('已清空全部房间', 'ok');
+  });
+};
+el.logtoggle.onclick = function(){
+  var hide = el.logbox.style.display === 'none';
+  el.logbox.style.display = hide ? 'block' : 'none';
+  el.logtoggle.textContent = '运行日志 ' + (hide ? '▾' : '▸');
+};
+document.addEventListener('touchstart', initAudio, {once:true});
+document.addEventListener('click', initAudio, {once:true});
+
+/* WebSocket：init / rooms / luckybox / log */
+function openWS(){
+  var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+  var ws;
+  try{ ws = new WebSocket(url); }catch(e){ setTimeout(openWS, 3000); return; }
+  S.ws = ws;
+  ws.onopen = function(){ el.dot.classList.add('on'); el.connText.textContent = '服务器已连接'; };
+  ws.onmessage = function(ev){
+    var d; try{ d = JSON.parse(ev.data); }catch(e){ return; }
+    if(d.type === 'init'){
+      if(d.server_time){ S.srvOffset = d.server_time * 1000 - Date.now(); }
+      (d.logs || []).forEach(function(l){ logLine(l); });
+      if(d.rooms){ S.rooms = d.rooms; renderCards(); }
+      if(d.cookie) paintCookie(d.cookie);
+    }else if(d.type === 'rooms'){
+      S.rooms = d.rooms || []; renderCards();
+    }else if(d.type === 'luckybox'){
+      for(var i=0;i<S.rooms.length;i++){
+        if(S.rooms[i].room === d.room){ S.rooms[i].luckybox = d.data; S.rooms[i].status = '已连接'; }
+      }
+      paintRoom({room:d.room, status:'已连接', luckybox:d.data});
+      S.beeped[d.room] = -1; S.ringing[d.room] = 0;
+      logLine('🎁 房间' + d.room + ' 捕获福袋「' + (d.data.title||'') + '」开奖 ' + hm(d.data.win_at*1000));
+      initAudio(); beep(1000, 0.15, 0.4); vibrate([100,60,100]);
+    }else if(d.type === 'log'){
+      logLine(d.msg || '');
+    }
+  };
+  ws.onclose = function(){ el.dot.classList.remove('on'); el.connText.textContent = '服务器重连中…'; setTimeout(openWS, 3000); };
+  ws.onerror = function(){ try{ ws.close(); }catch(e){} };
+}
+
+refresh();
+openWS();
+S.raf = requestAnimationFrame(tick);
+setInterval(function(){ el.sclock.textContent = hm(now()); }, 500);
+setInterval(refresh, 15000);
+// 页面心跳：让后端知道有人在看（页面关掉后后端 30 秒自动暂停）
+setInterval(function(){
+  if(S.ws && S.ws.readyState === 1){
+    try { S.ws.send('ping'); } catch(e){}
+  }
+}, 15000);
+document.addEventListener('visibilitychange', function(){
+  if(!document.hidden && S.ws && S.ws.readyState === 1){
+    try { S.ws.send('ping'); } catch(e){}
+  }
+});
+</script>
+</body>
+</html>

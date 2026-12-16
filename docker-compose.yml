@@ -1,0 +1,16 @@
+services:
+  fudai:
+    image: fudai-sniffer:latest
+    container_name: fudai-sniffer
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    env_file:
+      - ./douyin.env
+    environment:
+      - PORT=8765
+      - TZ=Asia/Shanghai
+      - PYTHONDONTWRITEBYTECODE=1
+    volumes:
+      - ./:/app:ro
+      - ./state:/app/state
