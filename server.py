@@ -45,7 +45,7 @@ def save_cookie(v):
         with os.fdopen(os.open(COOKIE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
             f.write(v)
     except Exception as e:
-        log('[诊断] 保存 Cookie 失败 %s:%s' % (type(e).__name__, str(e)[:60]))
+        log('[诊断] 保存 Cookie 失败 %s' % type(e).__name__)
     return cookie_status()
 
 
@@ -285,7 +285,7 @@ def get_ttwid(http):
         http.get('https://live.douyin.com/', {'User-Agent': UA})
         return http.cookie('ttwid')
     except Exception as e:
-        log('获取ttwid失败: %s' % str(e)[:80])
+        log('获取ttwid失败: %s' % type(e).__name__)
         return None
 
 
@@ -306,7 +306,7 @@ def resolve_input(s):
                 _, final, _ = http_get(url, {'User-Agent': UA}, timeout=12)
                 work = final
             except Exception as e:
-                log('短链解析失败: %s' % str(e)[:80])
+                log('短链解析失败: %s' % type(e).__name__)
                 # 跳转失败也尝试直接从原URL/后续正则找数字
                 work = url
     # 3) 从各种URL形式提取数字ID
@@ -327,7 +327,7 @@ def resolve_input(s):
 def get_room_id(http, web_rid, ttwid):
     url = 'https://live.douyin.com/' + str(web_rid)
     headers = {'User-Agent': UA,
-               'cookie': 'ttwid=%s; msToken=%s; __ac_nonce=0123407cc00a9e438deb4' % (ttwid, gen_ms_token())}
+               'cookie': 'ttwid=%s; msToken=%s' % (ttwid, gen_ms_token())}
     try:
         text, _ = http.get(url, headers)
         m = re.search(r'roomId\\":\\"(\d+)\\"', text)
@@ -336,7 +336,7 @@ def get_room_id(http, web_rid, ttwid):
         m = re.search(r'"room_id"?\s*:\s*"?(\d+)', text)
         return m.group(1) if m else None
     except Exception as e:
-        log('获取room_id失败: %s' % str(e)[:80])
+        log('获取room_id失败: %s' % type(e).__name__)
         return None
 
 
@@ -524,7 +524,7 @@ def make_on_msg(room_id, st):
             try:
                 raw = gzip.decompress(pf['payload'])
             except Exception as ge:
-                log('[诊断] 房间%s gzip解压失败: %s' % (room_id, str(ge)[:60]))
+                log('[诊断] 房间%s gzip解压失败: %s' % (room_id, type(ge).__name__))
                 return
             resp = parse_response(raw)
             if resp['need_ack']:
@@ -564,13 +564,12 @@ def make_on_msg(room_id, st):
                         info.get('duration_min')))
                     broadcast({'type': 'luckybox', 'room': room_id, 'data': info})
                 elif 'LuckyBox' in method or 'Lottery' in method:
-                    # 福袋类消息但没解析出时间：打印完整字段便于排错
-                    log('[诊断] 房间%s 福袋类消息 %s 未解析出时间, payload=%s' % (
-                        room_id, method, (m.get('payload') or b'')[:80].hex()))
+                    # 不把原始消息内容写入日志。
+                    log('[诊断] 房间%s 福袋类消息 %s 未解析出时间，消息长度=%dB' % (
+                        room_id, method, len(m.get('payload') or b'')))
         except Exception as e:
-            # 诊断：不再吞异常，打印类型与信息
-            log('[诊断] 房间%s 消息处理异常 %s: %s' % (
-                room_id, type(e).__name__, str(e)[:120]))
+            # 仅记录异常类型，原始异常可能包含请求参数或凭证。
+            log('[诊断] 房间%s 消息处理异常 %s' % (room_id, type(e).__name__))
     return on_msg
 
 
@@ -812,7 +811,7 @@ def save_rooms():
                 json.dump(data, f, ensure_ascii=False, indent=1)
             os.replace(tmp, ROOMS_FILE)
     except Exception as e:
-        log('[诊断] 保存房间列表失败 %s:%s' % (type(e).__name__, str(e)[:60]))
+        log('[诊断] 保存房间列表失败 %s' % type(e).__name__)
 
 
 def add_room(raw, auto=False, name='', title='', initial=None, author_id='', web_rid='', resolved_room_id=''):
@@ -896,7 +895,7 @@ def load_rooms():
                         if rid in rooms:
                             rooms[rid]['luckybox'] = lb
         except Exception as e:
-            log('[诊断] 恢复房间 %s 失败 %s' % (it, str(e)[:50]))
+            log('[诊断] 恢复房间失败 %s' % type(e).__name__)
 
 
 # ---------- 自动筛选有超级福袋的直播间 ----------
@@ -1012,7 +1011,7 @@ def scan_rooms(trigger='manual'):
                 t, _ = http.get(url, h, timeout=12)
                 d = json.loads(t)
             except Exception as e:
-                log('[诊断] 筛选 feed 失败 %s:%s' % (type(e).__name__, str(e)[:50]))
+                log('[诊断] 筛选 feed 失败 %s' % type(e).__name__)
                 continue
             for it in (d.get('data') or []):
                 dd = it.get('data') or {}
@@ -1088,8 +1087,8 @@ def scan_rooms(trigger='manual'):
             save_rooms()
         broadcast_state()
     except Exception as e:
-        log('[诊断] 筛选异常 %s:%s' % (type(e).__name__, str(e)[:80]))
-        SCAN_STATE['last'] = '筛选出错：%s' % str(e)[:80]
+        log('[诊断] 筛选异常 %s' % type(e).__name__)
+        SCAN_STATE['last'] = '筛选出错：%s' % type(e).__name__
     finally:
         SCAN_STATE['running'] = False
         _scan_lock.release()
@@ -1179,8 +1178,8 @@ def ws_worker(room_id, st):
             client.loop()
         except Exception as e:
             with rooms_lock:
-                st['status'] = '连接异常: %s' % str(e)[:60]
-            log('房间%s 连接异常: %s' % (room_id, str(e)[:100]))
+                st['status'] = '连接异常: %s' % type(e).__name__
+            log('房间%s 连接异常: %s' % (room_id, type(e).__name__))
         if st['stop'].is_set():
             break
         with rooms_lock:
@@ -1241,7 +1240,7 @@ def fetch_lottery_info(http, room_id):
             'kind': 'lottery', 'category': 'ordinary',
         }, ''
     except Exception as e:
-        return None, '%s:%s' % (type(e).__name__, str(e)[:60])
+        return None, type(e).__name__
 
 
 # ---------- 福袋列表（电商/超级福袋通道，官方页面用的第二个接口） ----------
@@ -1277,7 +1276,7 @@ def fetch_box_list(http, room_id):
         info = _normalize_box_list(data)
         return info, data
     except Exception as e:
-        return None, {'error': '%s:%s' % (type(e).__name__, str(e)[:80])}
+        return None, {'error': type(e).__name__}
 
 
 def _normalize_box_list(data):
@@ -1354,7 +1353,7 @@ def fetch_ecom_lottery(http, room_id, author_id, hint_pages=None, stop=None):
             if best:
                 break
     except Exception as e:
-        log('[诊断] 房间%s ecom 福袋查询异常 %s:%s' % (room_id, type(e).__name__, str(e)[:60]))
+        log('[诊断] 房间%s ecom 福袋查询异常 %s' % (room_id, type(e).__name__))
         return None
     if best is None:
         return None
@@ -1423,7 +1422,7 @@ def get_author_id(http, web_rid):
                     'room_id': r0.get('id_str'),
                     'nickname': (owner.get('nickname') or '').strip()}
     except Exception as e:
-        log('[诊断] web_rid=%s 取 author_id 失败 %s:%s' % (web_rid, type(e).__name__, str(e)[:60]))
+        log('[诊断] web_rid=%s 取 author_id 失败 %s' % (web_rid, type(e).__name__))
     return None
 
 
@@ -1632,7 +1631,7 @@ def poll_worker(room_id, st):
                 info = binfo
                 err = ''
             elif braw and not isinstance(braw, list):
-                log('[诊断] 房间%s box/list 异常 %s' % (room_id, str(braw)[:120]))
+                log('[诊断] 房间%s box/list 响应格式异常' % room_id)
 
         if st['stop'].is_set(): break
         # WS 线程可能稍后才拿到 author_id，每轮都重试读取
@@ -2040,8 +2039,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == '/api/cookie':
             if os.environ.get('ALLOW_COOKIE_UPDATE') != '1':
                 self._json({'ok': False, 'msg': '默认禁止网页提交 Cookie；仅在本机回环地址或可信 HTTPS 部署后启用'}, 403); return
-            val = (qs.get('value', [''])[0] or '').strip()
-            if not val and body:
+            # 仅接受请求体。URL 查询串可能进入访问记录。
+            if u.query:
+                self._json({'ok': False, 'msg': '请通过本地设置页提交，不要在网址中传递 Cookie'}, 400); return
+            val = ''
+            if body:
                 txt = body.decode('utf-8', 'ignore').strip()
                 # 支持 JSON {"cookie": "..."} 或直接纯文本
                 if txt.startswith('{'):
