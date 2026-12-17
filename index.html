@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a0a0f">
 <title>福袋倒计时 · 多直播间</title>
 <style>
@@ -48,13 +48,34 @@
   .cd.hot{color:var(--bad)}
   .bar{height:4px;background:#22222e;border-radius:99px;overflow:hidden;margin-top:8px}
   .bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--ok));transition:width .25s linear}
-  .rm{position:absolute;right:10px;bottom:6px;background:transparent;color:#55556a;font-size:11px;padding:2px 4px;z-index:2}
+  .card-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px;align-items:center}
+  .card-actions button{background:transparent;font-size:12px;padding:6px 10px;border-radius:7px;font-weight:500}
+  .card-actions .rm{color:var(--dim)}
+  .card-actions .block-room{color:#ff8096;border:1px solid rgba(239,75,107,.32);background:rgba(239,75,107,.06)}
+  .card-actions .favorite-room{color:var(--dim);border:1px solid #3c3c4c}
+  .card-actions .favorite-room.saved{color:#ffd76e;border-color:rgba(240,180,41,.45);background:rgba(240,180,41,.08)}
+  .card-actions button:disabled{opacity:.45;cursor:wait}
+  .tool-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}
+  .tool-row button{padding:10px 5px;white-space:nowrap}
+  @media(max-width:480px){.tool-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  #capacity{font-size:12px;color:var(--dim);white-space:nowrap}
+  #capacity.full{color:var(--warn)}
+  #favoritesModal .mbox{max-height:85vh;overflow:auto}
+  #blacklistModal .mbox{max-height:85vh;overflow:auto}
+  .blacklist-list{max-height:48vh;overflow:auto}
+  .blacklist-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #2a2a3a}
+  .blacklist-info{flex:1;min-width:0;overflow-wrap:anywhere}
+  .blacklist-info b{display:block;font-size:14px}
+  .blacklist-detail{color:var(--dim);font-size:11px;margin-top:4px}
+  .blacklist-item button{flex:none;background:var(--card2);color:var(--fg);font-size:12px;padding:8px 10px}
+  @media(max-width:600px){.card-actions button,.blacklist-item button{min-height:44px}}
   .roomlink{color:#c9c9d6;text-decoration:none;display:block;min-width:0;
             white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .roomlink:hover{color:var(--acc)}
   .roomlink .opentip{font-size:11px;color:var(--acc);opacity:.75;margin-left:4px}
   .btn-go{margin-left:6px;background:var(--acc);color:#fff;border:0;border-radius:8px;
           padding:3px 9px;font-size:12px;font-weight:600;cursor:pointer;vertical-align:middle}
+  .btn-go.viewed{background:#3b3b4a;color:#c3c3cf}
   .btn-go:active{transform:scale(.96)}
   @media (max-width:420px){
     .roomlink .opentip{display:none}
@@ -78,12 +99,6 @@
   .srow input{flex:1;min-width:0;background:#12121a;border:1px solid #2a2a3a;border-radius:8px;
               color:#d7d7e2;padding:8px 10px;font-size:13px}
   .sech{font-size:12px;color:#8b8b9e;margin:14px 0 8px;padding-left:2px;letter-spacing:.5px}
-  .jtoast{position:fixed;left:12px;right:12px;bottom:16px;display:none;align-items:center;gap:8px;
-          background:#1b1b28;border:1px solid #2f2f42;border-radius:12px;padding:10px 12px;
-          box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:99;font-size:13px}
-  .jtoast .jt-txt{flex:1;color:#c9c9d6}
-  .jtoast button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:12px}
-  .jtoast button[data-a="x"]{background:transparent;color:#7a7a90;font-size:16px;padding:0 4px}
   .durtag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;
           background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.35);
           vertical-align:middle}
@@ -96,7 +111,7 @@
   #logbox div.gift{color:var(--warn);font-family:inherit;font-size:11.5px}
   #logbox div.ok{color:var(--ok)}
   .foot{margin-top:14px;color:#4a4a5a;font-size:11px;text-align:center;line-height:1.7}
-</style>
+.filterbar{display:flex;align-items:center;gap:12px;padding:12px;flex-wrap:wrap}.filterbar select{padding:10px;border-radius:8px;font-size:16px}.roomtitle{display:block;white-space:normal;font-size:14px;margin-top:6px;overflow-wrap:anywhere}.gift{overflow-wrap:anywhere}.card[hidden]{display:none!important}@media(max-width:600px){.card{padding:14px}.btn-go,.rm{min-height:44px}.rid{min-width:0;overflow-wrap:anywhere}}</style>
 </head>
 <body>
   <h1>🎁 福袋倒计时 · 多直播间</h1>
@@ -106,16 +121,27 @@
   </div>
 
   <div class="row">
-    <input id="room" placeholder="粘分享链接 / 房间号，如 7719036829026044712">
+    <input id="room" placeholder="粘贴直播间分享链接 / 房间号">
     <button id="add">添加</button>
+  </div>
+  <div class="row">
+    <button id="monitorToggle" style="flex:1" disabled>读取监控状态…</button>
+  </div>
+  <div class="row" style="align-items:center;flex-wrap:wrap">
+    <label><input type="checkbox" id="soundToggle" style="width:auto"> 声音提醒</label>
+    <label><input type="checkbox" id="vibrationToggle" style="width:auto"> 震动提醒</label>
+    <span id="monitorHint" style="font-size:12px"></span>
+    <span id="capacity" aria-live="polite">监控 0 / 10</span>
   </div>
   <div class="row">
     <button class="ghost" id="clearAll" style="flex:1">清空全部监控</button>
   </div>
 
-  <div class="row">
-    <button class="ghost" id="scanBtn" style="flex:1">🔍 自动筛选</button>
-    <button class="ghost" id="cookieBtn" style="flex:1">🍪 Cookie</button>
+  <div class="tool-row">
+    <button class="ghost" id="scanBtn">🔍 自动筛选</button>
+    <button class="ghost" id="cookieBtn">🍪 Cookie</button>
+    <button class="ghost" id="favoritesBtn">☆ 收藏主播</button>
+    <button class="ghost" id="blacklistBtn">黑名单</button>
   </div>
 
   <div id="scanModal" class="modal">
@@ -124,6 +150,8 @@
       <div class="mhint">从抖音推荐流里找「在线人数少 + 有电商超级福袋」的直播间，自动加入单独的「自动筛选」分组。</div>
       <div class="srow"><label>在线人数小于</label><input id="scMax" type="number" min="1" value="100"></div>
       <div class="srow"><label>一次加入</label><input id="scLimit" type="number" min="1" value="3"><span>个直播间</span></div>
+      <div class="srow"><label for="scTotal">总监控上限</label><input id="scTotal" type="number" min="1" max="200" value="10"><span>个直播间</span></div>
+      <div class="mhint">手动和自动直播间合计；达到上限后暂停新增，下一次定时筛选有空位才继续。</div>
       <div class="srow"><label>关键词（可选）</label><input id="scKw" type="text" placeholder="例如：狼蛛 或 留空=不限"></div>
       <div class="srow"><label>定时自动筛选</label>
         <input id="scEnabled" type="checkbox" style="width:auto;flex:none">
@@ -146,7 +174,7 @@
       <h3>设置抖音 Cookie</h3>
       <div class="mhint">从浏览器 F12 → Network → 任意 douyin 请求 → 复制 Request Headers 里的 <b>cookie</b> 整行贴进来。<br>
         只需要带 <b>sid_guard</b>（判断有效期）和登录态字段；整段粘贴也行。</div>
-      <textarea id="cookieText" placeholder="ttwid=1%7C...; passport_csrf_token=...; sid_guard=...%7C1797237722%7C5184000%7C...; ..."></textarea>
+      <textarea id="cookieText" placeholder="请在自己的本机环境中粘贴 Cookie（不要公开分享）"></textarea>
       <div id="cookieMsg" class="mmsg">当前：读取中…</div>
       <div class="mbtns">
         <button id="cookieSave">保存并重连</button>
@@ -155,9 +183,31 @@
     </div>
   </div>
 
+  <div id="favoritesModal" class="modal">
+    <div class="mbox" role="dialog" aria-modal="true" aria-labelledby="favoritesTitle">
+      <h3 id="favoritesTitle">收藏主播</h3>
+      <div class="mhint">在正常自动筛选条件内优先检查收藏主播。不额外查询收藏主播是否开播；黑名单优先。</div>
+      <div id="favoritesList" class="blacklist-list"></div>
+      <div id="favoritesMsg" class="mmsg" role="status"></div>
+      <div class="mbtns"><button id="favoritesClose" class="ghost" type="button">关闭</button></div>
+    </div>
+  </div>
+
+  <div id="blacklistModal" class="modal">
+    <div class="mbox" role="dialog" aria-modal="true" aria-labelledby="blacklistTitle">
+      <h3 id="blacklistTitle">手动黑名单</h3>
+      <div class="mhint">已拉黑的主播不会再被自动筛选加入。解除拉黑后，下次筛选才可能重新加入。</div>
+      <div id="blacklistList" class="blacklist-list"></div>
+      <div id="blacklistMsg" class="mmsg" role="status"></div>
+      <div class="mbtns">
+        <button id="blacklistClose" class="ghost" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div id="cookiewarn"></div>
   <div id="err"></div>
-  <div class="cards" id="cards"><div class="empty">还没有监控的直播间<br>把直播间分享链接或房间号填到上面</div></div>
+  <div class="filterbar"><label for="bagFilter">福袋类型</label> <select id="bagFilter"><option value="all">全部</option><option value="ordinary">普通福袋</option><option value="coupon">优惠券 / 低价购</option><option value="virtual">虚拟商品</option><option value="ecom_unknown">电商（类型待确认）</option><option value="unknown">其他 / 未确认</option></select></div><div class="cards" id="cards"><div class="empty">还没有监控的直播间<br>把直播间分享链接或房间号填到上面</div></div>
 
   <div class="logs">
     <h2 id="logtoggle">运行日志 ▾</h2>
@@ -173,13 +223,47 @@
 "use strict";
 var S = {
   jumped: {}, lastJump: 0, rooms: [], ws: null, offset: 0, srvOffset: 0, actx: null,
-          ringing: {}, beeped: {}, raf: 0, alarmOn: null };
+          ringing: {}, beeped: {}, raf: 0, alarmOn: null, blocking: {},
+          favoriting: {}, maxTotal: 10, viewed: {} };
 
 function $(id){ return document.getElementById(id); }
 var el = { dot:$('dot'), connText:$('connText'), sclock:$('sclock'), room:$('room'),
            add:$('add'), clearAll:$('clearAll'), err:$('err'), cards:$('cards'),
            logbox:$('logbox'), logtoggle:$('logtoggle') };
 
+var monitorEnabled = false;
+function paintCapacity(max){
+  if(Number.isInteger(Number(max)) && Number(max)>0)S.maxTotal=Number(max);
+  var full=S.rooms.length>=S.maxTotal;
+  $('capacity').textContent='监控 '+S.rooms.length+' / '+S.maxTotal+(full?'（已满）':'');
+  $('capacity').classList.toggle('full',full);
+  $('add').disabled=!monitorEnabled || full;
+  $('add').title=full?'已达上限，请先移除直播间或调整自动筛选中的总监控上限':'';
+}
+function readPref(k){try{return localStorage.getItem(k)==='1';}catch(e){return false;}}
+function savePref(k,v){try{localStorage.setItem(k,v?'1':'0');}catch(e){}}
+$('soundToggle').checked=readPref('fudaiSound');
+$('vibrationToggle').checked=readPref('fudaiVibration');
+$('soundToggle').onchange=function(){savePref('fudaiSound',this.checked);if(this.checked)initAudio();else if(S.actx)S.actx.suspend();};
+$('vibrationToggle').onchange=function(){savePref('fudaiVibration',this.checked);if(!this.checked&&navigator.vibrate)navigator.vibrate(0);};
+function paintMonitor(v){
+  if(typeof v!=='boolean')return;
+  monitorEnabled=v;
+  $('monitorToggle').textContent=v?'⏸ 暂停监控':'▶ 开始监控';
+  $('monitorToggle').disabled=false;
+  $('monitorHint').textContent=v?'监控已开启（仍受空闲与风控保护）':'监控已暂停 · 保留直播间';
+  paintCapacity();
+  $('scRun').disabled=!v;
+  if(!v){S.ringing={};S.beeped={};S.alarmOn=null;if(navigator.vibrate)navigator.vibrate(0);}
+}
+$('monitorToggle').onclick=function(){
+  var btn=this;btn.disabled=true;
+  fetch('/api/monitor?enabled='+(monitorEnabled?'0':'1'),{method:'POST'})
+  .then(function(r){return r.json();}).then(function(d){
+    if(!d.ok)throw Error(d.msg||'保存失败');
+    paintMonitor(d.monitor_enabled);refresh();
+  }).catch(function(e){btn.disabled=false;showErr(String(e));});
+};
 /* ---------- 时间 ---------- */
 function now(){ return Date.now() + S.offset + S.srvOffset; }
 function pad(n){ return (n<10?'0':'')+n; }
@@ -187,12 +271,14 @@ function hm(ms){ var d=new Date(ms); return pad(d.getHours())+':'+pad(d.getMinut
 
 /* ---------- 声音 / 震动 ---------- */
 function initAudio(){
+  if(!monitorEnabled || !$('soundToggle').checked)return;
   try{
     if(!S.actx){ var AC = window.AudioContext || window.webkitAudioContext; if(AC) S.actx = new AC(); }
     if(S.actx && S.actx.state === 'suspended') S.actx.resume();
   }catch(e){}
 }
 function beep(freq, dur, vol){
+  if(!monitorEnabled || !$('soundToggle').checked)return;
   if(!S.actx || S.actx.state !== 'running') return;
   try{
     var t = S.actx.currentTime, o = S.actx.createOscillator(), g = S.actx.createGain();
@@ -201,7 +287,7 @@ function beep(freq, dur, vol){
     o.connect(g); g.connect(S.actx.destination); o.start(t); o.stop(t + dur);
   }catch(e){}
 }
-function vibrate(p){ if(navigator.vibrate){ try{ navigator.vibrate(p); }catch(e){} } }
+function vibrate(p){ if(monitorEnabled && $('vibrationToggle').checked && navigator.vibrate){ try{ navigator.vibrate(p); }catch(e){} } }
 
 /* ---------- 日志 ---------- */
 function logLine(text, cls){
@@ -237,58 +323,46 @@ function buildAppUrl(roomKey, roomId, webRid, authorId){
   return 'https://live.douyin.com/' + key;
 }
 
-function buildWebUrl(roomKey, roomId, webRid){
-  var key = String(roomKey || '');
-  var inner = String(roomId || '');
-  if(!inner && key.length > 13) inner = key;
-  // 官方分享页：手机上会唤起 App，电脑上退回网页
-  if(inner) return 'https://webcast.amemv.com/douyin/webcast/reflow/' + inner;
-  var rid = String(webRid || (key.length <= 13 ? key : ''));
-  return rid ? 'https://live.douyin.com/' + rid : 'https://live.douyin.com/' + key;
-}
-// 先尝试拉起 App，1.2 秒后若还在本页就退回网页版
-function showJumpFallback(webUrl, roomId){
-  var box = document.getElementById('jumpToast');
-  if(!box){
-    box = document.createElement('div');
-    box.id = 'jumpToast';
-    box.className = 'jtoast';
-    document.body.appendChild(box);
-  }
-  box.innerHTML = '<span class="jt-txt">没能打开抖音 App</span>' +
-    '<button type="button" data-a="web">网页打开</button>' +
-    '<button type="button" data-a="copy">复制房间</button>' +
-    '<button type="button" data-a="x">×</button>';
-  box.style.display = 'flex';
-  box.querySelector('[data-a="web"]').onclick = function(){
-    window.open(webUrl, '_blank', 'noopener'); box.style.display = 'none';
-  };
-  box.querySelector('[data-a="copy"]').onclick = function(){
-    if(navigator.clipboard) navigator.clipboard.writeText('抖音直播间 ' + (roomId || ''));
-    logLine('已复制房间信息，去抖音搜索粘贴', 'ok'); box.style.display = 'none';
-  };
-  box.querySelector('[data-a="x"]').onclick = function(){ box.style.display = 'none'; };
-  clearTimeout(showJumpFallback._t);
-  showJumpFallback._t = setTimeout(function(){ box.style.display = 'none'; }, 15000);
+/* 由浏览器/系统处理抖音 App 跳转；不再显示雷达自带的提示、弹窗或回退。 */
+function openRoom(appUrl){
+  if(!appUrl)return;
+  try { location.href = appUrl; } catch(e){}
 }
 
-/* 只尝试唤起抖音 App；不自动跳网页版 */
-function manualJump(app, web, roomId, name){
-  logLine('正在打开抖音 App：' + (name || roomId), 'ok');
-  var left = false;
-  document.addEventListener('visibilitychange', function once(){ left = true; }, {once: true});
-  try { location.href = app; } catch(e){}
-  // 没跳走 → 说明没装 App 或被浏览器拦了，提示一下（不自动打开网页）
-  setTimeout(function(){
-    if (left || document.visibilityState === 'hidden') return;
-    showJumpFallback(web, roomId);
-  }, 1600);
+/* ---------- 每轮福袋的本机已查看状态 ---------- */
+var VIEWED_KEY='fudaiViewedRoundsV1';
+function loadViewed(){
+  try{
+    var saved=JSON.parse(localStorage.getItem(VIEWED_KEY)||'{}');
+    if(saved && typeof saved==='object' && !Array.isArray(saved))S.viewed=saved;
+  }catch(e){}
 }
-
-/* 点卡片/去参与：有手势，直接走 manualJump */
-function openRoom(appUrl, webUrl, roomId, name){
-  manualJump(appUrl, webUrl, roomId, name);
+function giftRoomKey(r){return String(r.room_id || r.room || '');}
+function giftRound(r){
+  var lb=r.luckybox;
+  if(!lb || !Number.isFinite(Number(lb.win_at)) || Number(lb.win_at)<=0)return null;
+  // 两路来源可能把长 ID 序列化为字符串或不安全的 JS 数字。开奖秒数作为主标识；
+  // 仅在 ID 可精确读取时用于区分同一秒开奖的不同福袋。
+  var raw=lb.box_id;
+  var id=(typeof raw==='string' || (typeof raw==='number' && Number.isSafeInteger(raw)))?String(raw||''):'';
+  return {end:Math.round(Number(lb.win_at)),id:id==='0'?'':id};
 }
+function isViewed(r){
+  var round=giftRound(r), seen=S.viewed[giftRoomKey(r)];
+  return !!(round && seen && round.end===seen.end && (!round.id || !seen.id || round.id===seen.id));
+}
+function markViewed(r){
+  var round=giftRound(r), key=giftRoomKey(r);
+  if(!round || !key)return;
+  S.viewed[key]=round;
+  // 只保留近期记录；不会清除当前仍在倒计时的福袋。
+  var cutoff=Date.now()/1000-7*86400;
+  Object.keys(S.viewed).forEach(function(k){if(!S.viewed[k] || S.viewed[k].end<cutoff)delete S.viewed[k];});
+  try{localStorage.setItem(VIEWED_KEY,JSON.stringify(S.viewed));}catch(e){}
+  var card=$('c_'+r.room), btn=card && card.querySelector('.btn-go');
+  if(btn){btn.classList.add('viewed');btn.textContent='✓ 已查看';btn.title='已经打开过，仍可再次点击';}
+}
+loadViewed();
 
 /* ---------- 排序：先开奖的排上面，没有福袋的排最后 ---------- */
 function esc(s){
@@ -309,7 +383,9 @@ function ensureCard(r){
     '<div class="gift"></div>' +
     '<div class="cd">--:--<small>.--</small></div>' +
     '<div class="bar"><i></i></div>' +
-    '<button class="rm" type="button" title="移除">移除</button>';
+    '<div class="card-actions"><button class="favorite-room" type="button" title="收藏主播">☆ 收藏</button>' +
+    '<button class="rm" type="button" title="仅本次移除">移除</button>' +
+    '<button class="block-room" type="button" title="停止监控并加入手动黑名单">拉黑屏蔽</button></div>';
   var parent = document.getElementById(r.auto ? 'cardsAuto' : 'cardsManual') || el.cards;
   parent.appendChild(d);
   return d;
@@ -330,13 +406,15 @@ function paintRoom(r){
   var appUrl = buildAppUrl(roomId, innerId, r.web_rid, r.author_id);
   c.dataset.app = appUrl;
   c.dataset.room = roomId;
-  c.dataset.web = buildWebUrl(roomId, innerId, r.web_rid);
   if(r.name) c.dataset.name = r.name;
   var label = c.dataset.name || ('房间 ' + roomId);
   c.querySelector('.rid').innerHTML =
     '<a class="roomlink" href="' + appUrl + '" title="房间号 ' + roomId + '">' +
     esc(label) + ' <span class="opentip">↗ 打开直播间</span></a>';
 
+  var link=c.querySelector('.roomlink');
+  if(link)link.onclick=function(){markViewed(r);}; // 原生链接继续由系统处理
+  if(r.title) c.querySelector('.rid').insertAdjacentHTML('beforeend','<span class="roomtitle">'+esc(r.title)+'</span>');
   var b = c.querySelector('.badge');
   var st = r.status || '';
   b.textContent = st || '—';
@@ -349,8 +427,13 @@ function paintRoom(r){
     var dmin = r.luckybox.duration_min;
     var html = '🎁 <b>' + esc(r.luckybox.title || '福袋') + '</b>';
     if(dmin) html += ' <span class="durtag">' + dmin + '分钟福袋</span>';
-    html += ' <button class="btn-go" type="button">去参与 ↗</button>';
-    if(r.luckybox.kind === 'lottery') html += ' · 超级福袋';
+    var viewed=isViewed(r);
+    html += ' <button class="btn-go'+(viewed?' viewed':'')+'" type="button"'+
+      (viewed?' title="已经打开过，仍可再次点击"':'')+'>'+(viewed?'✓ 已查看':'去参与 ↗')+'</button>';
+    var cats={ordinary:'普通福袋',coupon:'优惠券 / 低价购',virtual:'虚拟商品',ecom_unknown:'电商福袋（类型待确认）',unknown:'类型待确认'};
+    html += ' · '+cats[bagCategory(r)];
+    var prices=r.luckybox.prices||{};
+    [['original_price_text','原价'],['coupon_price_text','券后价'],['discount_text','优惠']].forEach(function(p){if(prices[p[0]]) html+='<br>'+p[1]+'：'+esc(prices[p[0]]);});
     var hint = drawHint(dmin);
     if(hint) html += '<br><span class="drawhint">⏱ ' + hint + '</span>';
     if(r.luckybox.keyword){
@@ -361,7 +444,8 @@ function paintRoom(r){
     var go = g.querySelector('.btn-go');
     if(go) go.onclick = function(ev){
       ev.stopPropagation();
-      openRoom(c.dataset.app, c.dataset.web, c.dataset.room, c.dataset.name);
+      markViewed(r);
+      openRoom(c.dataset.app);
     };
     var kw = g.querySelector('.kw');
     if(kw) kw.onclick = function(ev){
@@ -371,7 +455,10 @@ function paintRoom(r){
       logLine('已复制口令：' + v, 'ok');
     };
   }else{
-    g.innerHTML = '<span style="color:#4f4f60">暂无福袋</span>';
+    g.innerHTML = '<span style="color:#4f4f60">'+(monitorEnabled?'暂无福袋':'监控已暂停')+'</span>';
+    c.querySelector('.cd').textContent='--:--';
+    c.querySelector('.bar > i').style.width='0%';
+    c.classList.remove('alarm');
   }
 
   var rm = c.querySelector('.rm');
@@ -379,9 +466,26 @@ function paintRoom(r){
     ev.stopPropagation();
     fetch('/api/remove?room=' + encodeURIComponent(r.room), {method: 'POST'}).catch(function(){});
   };
+  var block = c.querySelector('.block-room');
+  if(block){
+    block.disabled = !!S.blocking[r.room];
+    block.onclick = function(ev){
+      ev.stopPropagation();
+      blockRoom(r);
+    };
+  }
+  var fav=c.querySelector('.favorite-room');
+  if(fav){
+    fav.textContent=r.favorite?'★ 已收藏':'☆ 收藏';
+    fav.title=r.favorite?'取消收藏':'收藏主播，正常筛选时优先检查';
+    fav.classList.toggle('saved',!!r.favorite);
+    fav.disabled=!!S.favoriting[r.room];
+    fav.onclick=function(ev){ev.stopPropagation();setFavorite(r,!r.favorite);};
+  }
   c.onclick = function(ev){
-    if(ev.target.closest('.rm, .kw, .btn-go, .roomlink')) return;
-    openRoom(c.dataset.app, c.dataset.web, c.dataset.room, c.dataset.name);
+    if(ev.target.closest('.card-actions, .kw, .btn-go, .roomlink')) return;
+    markViewed(r);
+    openRoom(c.dataset.app);
   };
   c.style.cursor = 'pointer';
   return c;
@@ -423,7 +527,11 @@ function reorderCards(){
   S.cardOrder = sigs.join('|');
 }
 
+function bagCategory(r){var b=r.luckybox||{};return b.category || (b.kind==='ecom'?'ecom_unknown':(b.kind==='luckybox'?'ordinary':'unknown'));}
+function applyFilter(){var v=document.getElementById('bagFilter').value; S.rooms.forEach(function(r){var c=document.getElementById('c_'+r.room);if(c)c.hidden=v!=='all'&&(!r.luckybox||bagCategory(r)!==v);});}
+document.getElementById('bagFilter').onchange=applyFilter;
 function renderCards(){
+  paintCapacity();
   el.cards.innerHTML = '';
   if(!S.rooms.length){
     el.cards.innerHTML = '<div class="empty">还没有监控的直播间<br>把直播间分享链接或房间号填到上面</div>';
@@ -450,10 +558,12 @@ function renderCards(){
   build('🔍 自动筛选', auto, 'cardsAuto');
   S.cardOrder = '';
   reorderCards();
+  applyFilter();
 }
 
 /* ---------- 倒计时主循环 ---------- */
 function tick(){
+  if(!monitorEnabled){S.raf=requestAnimationFrame(tick);return;}
   var t = now(), changed = false;
   reorderCards();
   for(var i=0;i<S.rooms.length;i++){
@@ -492,6 +602,7 @@ function tick(){
 function ring(room){
   var n = 0;
   var b = setInterval(function(){
+    if(!monitorEnabled || !S.ringing[room]){clearInterval(b);return;}
     beep(1400, 0.12, 0.45); vibrate([200,100,200,100,400]);
     if(++n >= 10 || !S.ringing[room]) clearInterval(b);
   }, 350);
@@ -504,6 +615,7 @@ function showErr(msg){
   setTimeout(function(){ el.err.style.display = 'none'; }, 5000);
 }
 function addRoom(){
+  if(S.rooms.length>=S.maxTotal){showErr('已达总监控上限，请先移除一个直播间或调整上限');return;}
   var v = el.room.value.trim();
   if(!v){ showErr('请输入直播间链接或房间号'); return; }
   initAudio();
@@ -520,7 +632,7 @@ function addRoom(){
 function paintCookie(cs){
   var w = document.getElementById('cookiewarn');
   if(!cs || !cs.configured){ w.style.display='block';
-    w.textContent='⚠️ 未配置登录 Cookie：只能看到普通福袋，超级福袋/品牌福袋看不到。'; return; }
+    w.textContent='⚠️ 未配置登录 Cookie：普通福袋可尝试匿名发现；电商福袋需要登录凭证。'; return; }
   if(cs.expired){ w.style.display='block';
     w.textContent='⚠️ 登录 Cookie 已失效（' + (cs.expire_text||'') + '）：超级福袋/部分直播间的福袋会抓不到，请更新 DOUYIN_COOKIE 后重启容器。'; return; }
   w.style.display='none';
@@ -528,6 +640,8 @@ function paintCookie(cs){
 function refresh(){
   fetch('/api/status').then(function(r){ return r.json(); }).then(function(d){
     if(d.server_time){ S.srvOffset = d.server_time * 1000 - Date.now(); el.sclock.textContent = hm(Date.now() + S.srvOffset); }
+    paintCapacity(d.max_total);
+    paintMonitor(d.monitor_enabled);
     if(d.rooms){ S.rooms = d.rooms; renderCards(); }
     paintCookie(d.cookie);
   }).catch(function(){});
@@ -535,11 +649,137 @@ function refresh(){
 
 el.add.onclick = addRoom;
 el.room.onkeydown = function(e){ if(e.key === 'Enter') addRoom(); };
+/* ---------- 手动黑名单 ---------- */
+function blockRoom(r){
+  var key = r.room;
+  if(S.blocking[key]) return;
+  var label = r.name || r.title || key;
+  var hint = r.author_id ? '' : '\n当前暂未显示主播 ID；若后端也未取得，只能先按已知房间号屏蔽，换房间号后可能再次出现。';
+  if(!confirm('拉黑「'+label+'」？\n将立即移除直播间，以后自动筛选跳过，直到手动解除。'+hint)) return;
+  S.blocking[key] = true;
+  var c = $('c_'+key);
+  if(c) c.querySelector('.block-room').disabled = true;
+  fetch('/api/blacklist/add?room='+encodeURIComponent(key), {method:'POST'})
+  .then(function(resp){return resp.json();}).then(function(d){
+    if(!d.ok) throw Error(d.msg || '拉黑失败');
+    var removed = d.removed || [key];
+    S.rooms = S.rooms.filter(function(room){return removed.indexOf(room.room)===-1;});
+    removed.forEach(function(id){
+      delete S.ringing[id]; delete S.beeped[id];
+      if(S.alarmOn===id) S.alarmOn=null;
+    });
+    renderCards();
+    if(!d.entry.author_id) showErr('已拉黑已知房间号，但暂未识别主播 ID，重新开播可能再次出现。');
+    if($('blacklistModal').classList.contains('show')) refreshBlacklist();
+  }).catch(function(e){
+    showErr(e.message || '拉黑失败，请重试');
+  }).finally(function(){
+    delete S.blocking[key];
+    var card=$('c_'+key);
+    if(card) card.querySelector('.block-room').disabled=false;
+    refresh();
+  });
+}
+function refreshBlacklist(){
+  var msg=$('blacklistMsg'), list=$('blacklistList');
+  msg.textContent='读取中…';
+  return fetch('/api/blacklist',{cache:'no-store'})
+  .then(function(resp){return resp.json();}).then(function(d){
+    if(!d.ok) throw Error(d.msg || '读取失败');
+    var entries=(d.entries || []).slice().sort(function(a,b){return b.created_at-a.created_at;});
+    list.textContent='';
+    if(!entries.length){
+      var empty=document.createElement('div');empty.className='empty';empty.textContent='还没有拉黑的直播间';list.appendChild(empty);
+    }
+    entries.forEach(function(entry){
+      var item=document.createElement('div');item.className='blacklist-item';
+      var info=document.createElement('div');info.className='blacklist-info';
+      var name=document.createElement('b');name.textContent=entry.name || '未命名直播间';info.appendChild(name);
+      var detail=document.createElement('div');detail.className='blacklist-detail';
+      detail.textContent=(entry.author_id?'主播 ID：'+entry.author_id:'仅按房间号屏蔽（未取得主播 ID）')+
+        ' · 房间号：'+(entry.room_ids || []).join(' / ');
+      info.appendChild(detail);
+      var time=document.createElement('div');time.className='blacklist-detail';
+      time.textContent='拉黑时间：'+new Date(entry.created_at*1000).toLocaleString('zh-CN');info.appendChild(time);
+      var btn=document.createElement('button');btn.type='button';btn.textContent='解除拉黑';
+      btn.onclick=function(){
+        if(!confirm('解除「'+name.textContent+'」的拉黑？'))return;
+        btn.disabled=true;
+        fetch('/api/blacklist/remove?id='+encodeURIComponent(entry.id),{method:'POST'})
+        .then(function(resp){return resp.json();}).then(function(result){
+          if(!result.ok)throw Error(result.msg || '解除失败');
+          refreshBlacklist();
+        }).catch(function(e){btn.disabled=false;msg.textContent=e.message || '解除失败';});
+      };
+      item.appendChild(info);item.appendChild(btn);list.appendChild(item);
+    });
+    msg.textContent='共 '+entries.length+' 个黑名单条目';
+  }).catch(function(e){msg.textContent=e.message || '读取黑名单失败';});
+}
+$('blacklistBtn').onclick=function(){
+  $('blacklistModal').classList.add('show');
+  refreshBlacklist();
+};
+$('blacklistClose').onclick=function(){$('blacklistModal').classList.remove('show');};
+$('blacklistModal').onclick=function(ev){if(ev.target===this)this.classList.remove('show');};
+
+/* ---------- 收藏主播 ---------- */
+function setFavorite(r, enabled){
+  var key=r.room;
+  if(S.favoriting[key])return;
+  if(enabled && !r.author_id && !confirm('目前尚未识别主播 ID，先收藏已知房间号？取得主播 ID 后可自动补全。'))return;
+  S.favoriting[key]=true;
+  var card=$('c_'+key);
+  if(card)card.querySelector('.favorite-room').disabled=true;
+  fetch('/api/favorites/set?room='+encodeURIComponent(key)+'&enabled='+(enabled?'1':'0'),{method:'POST'})
+  .then(function(resp){return resp.json();}).then(function(d){
+    if(!d.ok)throw Error(d.msg||'收藏保存失败');
+    S.rooms.forEach(function(room){if(room.room===key)room.favorite=d.favorite;});
+    if($('favoritesModal').classList.contains('show'))refreshFavorites();
+  }).catch(function(e){showErr(e.message||'收藏操作失败');})
+  .finally(function(){delete S.favoriting[key];renderCards();refresh();});
+}
+function refreshFavorites(){
+  var msg=$('favoritesMsg'), list=$('favoritesList');
+  msg.textContent='读取中…';
+  return fetch('/api/favorites',{cache:'no-store'}).then(function(resp){return resp.json();}).then(function(d){
+    if(!d.ok)throw Error(d.msg||'读取收藏失败');
+    var entries=(d.entries||[]).slice().sort(function(a,b){return b.created_at-a.created_at;});
+    list.textContent='';
+    if(!entries.length){
+      var empty=document.createElement('div');empty.className='empty';empty.textContent='还没有收藏的主播';list.appendChild(empty);
+    }
+    entries.forEach(function(entry){
+      var item=document.createElement('div');item.className='blacklist-item';
+      var info=document.createElement('div');info.className='blacklist-info';
+      var name=document.createElement('b');name.textContent=entry.name||'未命名主播';info.appendChild(name);
+      var detail=document.createElement('div');detail.className='blacklist-detail';
+      detail.textContent=(entry.author_id?'主播 ID：'+entry.author_id:'仅已知房间号：'+(entry.room_ids||[]).join(' / '))+
+        (entry.blocked?' · 已拉黑（不参与筛选）':'');info.appendChild(detail);
+      var btn=document.createElement('button');btn.type='button';btn.textContent='取消收藏';
+      btn.onclick=function(){
+        btn.disabled=true;
+        fetch('/api/favorites/remove?id='+encodeURIComponent(entry.id),{method:'POST'})
+        .then(function(resp){return resp.json();}).then(function(result){
+          if(!result.ok)throw Error(result.msg||'取消收藏失败');
+          refreshFavorites();refresh();
+        }).catch(function(e){btn.disabled=false;msg.textContent=e.message||'取消收藏失败';});
+      };
+      item.appendChild(info);item.appendChild(btn);list.appendChild(item);
+    });
+    msg.textContent='共 '+entries.length+' 位收藏主播';
+  }).catch(function(e){msg.textContent=e.message||'读取收藏失败';});
+}
+$('favoritesBtn').onclick=function(){$('favoritesModal').classList.add('show');refreshFavorites();};
+$('favoritesClose').onclick=function(){$('favoritesModal').classList.remove('show');};
+$('favoritesModal').onclick=function(ev){if(ev.target===this)this.classList.remove('show');};
+
 /* ---------- 自动筛选 ---------- */
 function scanVals(){
   return {
     max_viewers: document.getElementById('scMax').value || 100,
     limit: document.getElementById('scLimit').value || 3,
+    max_total: document.getElementById('scTotal').value || 10,
     keyword: encodeURIComponent(document.getElementById('scKw').value || ''),
     enabled: document.getElementById('scEnabled').checked ? '1' : '0',
     interval_min: document.getElementById('scIv').value || 5
@@ -563,6 +803,8 @@ function openScan(){
     var c = d.config || {}, st = d.state || {};
     document.getElementById('scMax').value = c.max_viewers || 100;
     document.getElementById('scLimit').value = c.limit || 3;
+    document.getElementById('scTotal').value = c.max_total || 10;
+    paintCapacity(c.max_total);
     document.getElementById('scKw').value = c.keyword || '';
     document.getElementById('scEnabled').checked = !!c.enabled;
     document.getElementById('scIv').value = c.interval_min || 5;
@@ -573,9 +815,13 @@ function openScan(){
 function scanSave(){
   var v = scanVals();
   return fetch('/api/scan/config?max_viewers=' + v.max_viewers + '&limit=' + v.limit +
-               '&keyword=' + v.keyword + '&enabled=' + v.enabled +
+               '&max_total=' + encodeURIComponent(v.max_total) + '&keyword=' + v.keyword + '&enabled=' + v.enabled +
                '&interval_min=' + v.interval_min, {method: 'POST'})
-    .then(function(r){ return r.json(); });
+    .then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok)throw Error(d.msg||'保存筛选设置失败');
+      paintCapacity(d.config.max_total);
+      return d;
+    });
 }
 document.getElementById('scanBtn').onclick = openScan;
 document.getElementById('scClose').onclick = function(){
@@ -587,24 +833,26 @@ document.getElementById('scanModal').onclick = function(ev){
 document.getElementById('scSave').onclick = function(){
   scanSave().then(function(d){
     if(d.ok) logLine('自动筛选设置已保存（人数<' + d.config.max_viewers +
-      '，一次' + d.config.limit + '个，定时' + (d.config.enabled ? '开' : '关') + '）', 'ok');
+      '，一次' + d.config.limit + '个，总上限'+d.config.max_total+'个，定时' + (d.config.enabled ? '开' : '关') + '）', 'ok');
     scanMsgShow('设置已保存');
-  }).catch(function(){ scanMsgShow('保存失败'); });
+  }).catch(function(e){ scanMsgShow(e.message||'保存失败'); });
 };
 document.getElementById('scRun').onclick = function(){
   var btn = this;
+  if(!monitorEnabled){scanMsgShow('请先开始监控');return;}
   scanSave().then(function(){
     return fetch('/api/scan/now', {method: 'POST'});
-  }).then(function(){
+  }).then(function(r){
+    if(!r.ok)throw Error('启动失败');
     btn.disabled = true; btn.textContent = '筛选中…';
     scanMsgShow('正在筛选，请稍候（约 20 秒）…');
     setTimeout(function(){
       btn.disabled = false; btn.textContent = '立即筛选';
       scanPoll();
     }, 2500);
-  }).catch(function(){
+  }).catch(function(e){
     btn.disabled = false; btn.textContent = '立即筛选';
-    scanMsgShow('启动失败');
+    scanMsgShow(e.message||'启动失败');
   });
 };
 document.getElementById('scClear').onclick = function(){
@@ -620,11 +868,15 @@ function openCookie(){
   var m = document.getElementById('cookieModal');
   m.classList.add('show');
   document.getElementById('cookieMsg').textContent = '当前：读取中…';
+  var save=document.getElementById('cookieSave');
+  save.disabled=true;
   fetch('/api/cookie').then(function(r){ return r.json(); }).then(function(d){
     document.getElementById('cookieMsg').textContent =
       '当前：' + (d.configured ? (d.expired ? '已过期（' + d.expire_text + '）' : '有效，' + d.expire_text)
                               : '未配置（只能看普通福袋）');
-  }).catch(function(){});
+    save.disabled=d.update_allowed!==true;
+    if(save.disabled)document.getElementById('cookieMsg').textContent+=' · 网页更新已关闭。仅在本机或可信 HTTPS 下按 README 启用。';
+  }).catch(function(){document.getElementById('cookieMsg').textContent='读取失败，请刷新重试';});
 }
 document.getElementById('cookieBtn').onclick = openCookie;
 document.getElementById('cookieClose').onclick = function(){
@@ -685,17 +937,31 @@ function openWS(){
   ws.onmessage = function(ev){
     var d; try{ d = JSON.parse(ev.data); }catch(e){ return; }
     if(d.type === 'init'){
+      paintCapacity(d.max_total);
       if(d.server_time){ S.srvOffset = d.server_time * 1000 - Date.now(); }
       (d.logs || []).forEach(function(l){ logLine(l); });
-      if(d.rooms){ S.rooms = d.rooms; renderCards(); }
+      paintMonitor(d.monitor_enabled);
+    if(d.rooms){ S.rooms = d.rooms; renderCards(); }
       if(d.cookie) paintCookie(d.cookie);
     }else if(d.type === 'rooms'){
-      S.rooms = d.rooms || []; renderCards();
+      paintCapacity(d.max_total);
+      paintMonitor(d.monitor_enabled);
+      var nextRooms=d.rooms || [];
+      S.rooms.forEach(function(room){
+        if(!nextRooms.some(function(next){return next.room===room.room;})){
+          delete S.ringing[room.room]; delete S.beeped[room.room];
+          if(S.alarmOn===room.room)S.alarmOn=null;
+        }
+      });
+      S.rooms = nextRooms; renderCards();
     }else if(d.type === 'luckybox'){
+      if(!monitorEnabled)return;
+      var found=false;
       for(var i=0;i<S.rooms.length;i++){
-        if(S.rooms[i].room === d.room){ S.rooms[i].luckybox = d.data; S.rooms[i].status = '已连接'; }
+        if(S.rooms[i].room === d.room){ S.rooms[i].luckybox = d.data; S.rooms[i].status = '已连接'; found=true; }
       }
-      paintRoom({room:d.room, status:'已连接', luckybox:d.data});
+      if(!found || S.blocking[d.room])return;
+      renderCards();
       S.beeped[d.room] = -1; S.ringing[d.room] = 0;
       logLine('🎁 房间' + d.room + ' 捕获福袋「' + (d.data.title||'') + '」开奖 ' + hm(d.data.win_at*1000));
       initAudio(); beep(1000, 0.15, 0.4); vibrate([100,60,100]);

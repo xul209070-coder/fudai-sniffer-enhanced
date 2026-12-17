@@ -1,16 +1,18 @@
 services:
   fudai:
-    image: fudai-sniffer:latest
-    container_name: fudai-sniffer
-    restart: unless-stopped
+    build: .
+    image: fudai-sniffer-enhanced:public-local
+    container_name: fudai-enhanced
     ports:
-      - "8765:8765"
-    env_file:
-      - ./douyin.env
+      - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8766}:8765"
     environment:
-      - PORT=8765
-      - TZ=Asia/Shanghai
-      - PYTHONDONTWRITEBYTECODE=1
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}"
+      TZ: Asia/Shanghai
+      ALLOW_COOKIE_UPDATE: "${ALLOW_COOKIE_UPDATE:-0}"
     volumes:
-      - ./:/app:ro
-      - ./state:/app/state
+      - enhanced-state:/app/state
+      - ./server.py:/app/server.py:ro
+      - ./index.html:/app/index.html:ro
+
+volumes:
+  enhanced-state:

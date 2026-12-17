@@ -1,13 +1,14 @@
-FROM python:3.11-alpine
+# Independent build: no previously loaded fudai-sniffer image required.
+FROM node:22-bookworm-slim
 
-# Node 用于执行抖音签名 JS；requests 为唯一第三方 Python 依赖
-RUN apk add --no-cache nodejs && \
-    pip install --no-cache-dir requests -i https://pypi.tuna.tsinghua.edu.cn/simple
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 TZ=Asia/Shanghai
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-requests ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY . /app
-
-ENV PORT=8765
+# Copy only runtime sources. Never copy a local .env, Cookie, or state into an image.
+COPY server.py index.html minipb.py signer.py sign.js abogus.mjs ab_sign.mjs /app/
+RUN mkdir -p /app/state
 EXPOSE 8765
-
 CMD ["python3", "server.py"]

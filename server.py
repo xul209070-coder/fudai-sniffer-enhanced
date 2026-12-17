@@ -8,6 +8,8 @@
 """
 import os, re, gzip, json, time, random, string, hashlib, threading, urllib.parse
 import http.server, socketserver, socket
+import hmac, base64, uuid
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
 from socketserver import ThreadingMixIn
 
 try:
@@ -40,7 +42,7 @@ def save_cookie(v):
     DOUYIN_COOKIE = v
     try:
         os.makedirs(os.path.dirname(COOKIE_FILE), exist_ok=True)
-        with open(COOKIE_FILE, 'w', encoding='utf-8') as f:
+        with os.fdopen(os.open(COOKIE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
             f.write(v)
     except Exception as e:
         log('[诊断] 保存 Cookie 失败 %s:%s' % (type(e).__name__, str(e)[:60]))
@@ -50,15 +52,19 @@ def save_cookie(v):
 def restart_all_rooms():
     """Cookie 变了 → 断开重连所有房间（WS 握手要用新 Cookie）。"""
     with rooms_lock:
-        items = [(rid, st.get('input') or rid) for rid, st in rooms.items()]
-    for rid, _ in items:
-        with rooms_lock:
-            st = rooms.pop(rid, None)
-        if st:
+        items = list(rooms.items())
+        for rid, st in items:
             st['stop'].set()
+            rooms.pop(rid, None)
     log('Cookie 已更新，正在用新 Cookie 重连 %d 个直播间' % len(items))
-    for rid, raw in items:
-        add_room(raw)
+    for rid, st in sorted(items, key=lambda pair: bool(pair[1].get('auto'))):
+        if at_monitor_limit():
+            log('Cookie 重连已达总监控上限 %d，剩余直播间暂不恢复' % monitor_limit())
+            break
+        add_room(st.get('input') or rid, auto=bool(st.get('auto')),
+                 name=st.get('name',''), title=st.get('title',''),
+                 author_id=st.get('author_id') or _author_ids.get(rid) or '',
+                 web_rid=st.get('web_rid',''), resolved_room_id=st.get('room_id',''))
     save_rooms()
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -79,9 +85,39 @@ def touch_client():
     LAST_CLIENT['ts'] = time.time()
 
 
+MONITOR_FILE = os.path.join(os.environ.get('STATE_DIR', '/app/state'), 'monitor.json')
+_monitor_lock = threading.Lock()
+try:
+    with open(MONITOR_FILE, encoding='utf-8') as f:
+        MONITOR_ENABLED = json.load(f).get('enabled') is True
+except Exception:
+    MONITOR_ENABLED = False
+
+def check_monitor():
+    if not MONITOR_ENABLED:
+        raise RuntimeError('监控已暂停')
+
+def set_monitor(enabled):
+    global MONITOR_ENABLED
+    with _monitor_lock:
+        os.makedirs(os.path.dirname(MONITOR_FILE), exist_ok=True)
+        with open(MONITOR_FILE + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump({'enabled': enabled}, f)
+        os.replace(MONITOR_FILE + '.tmp', MONITOR_FILE)
+        MONITOR_ENABLED = enabled
+    with rooms_lock:
+        for st in rooms.values():
+            st['auto_quiet_at'] = None
+            st['status'] = '等待恢复' if enabled else '已暂停'
+            if not enabled:
+                st['luckybox'] = None
+    save_rooms()
+    log('监控已开启' if enabled else '监控已暂停')
+    broadcast_state()
+
 def is_idle():
     """没有任何页面在连着时：暂停对抖音的所有请求。"""
-    return time.time() - LAST_CLIENT['ts'] > IDLE_SECONDS
+    return not MONITOR_ENABLED or time.time() - LAST_CLIENT['ts'] > IDLE_SECONDS
 logs = []
 _diag_methods = {}   # 诊断：method -> 出现次数
 _diag_frames = {}    # 诊断：ws opcode -> 出现次数
@@ -96,6 +132,7 @@ AUTO_IDLE_REMOVE_SEC = int(os.environ.get('AUTO_IDLE_REMOVE_SEC', '300'))  # 自
 def cookie_status():
     """解析 DOUYIN_COOKIE 里 sid_guard 的过期时间，判断登录态是否失效。"""
     out = {'configured': bool(DOUYIN_COOKIE), 'expired': None,
+           'update_allowed': os.environ.get('ALLOW_COOKIE_UPDATE') == '1',
            'expire_ts': 0, 'left_sec': None, 'expire_text': ''}
     if not DOUYIN_COOKIE:
         out['expired'] = True
@@ -138,9 +175,13 @@ def broadcast(obj):
 
 # ---------- HTTP 工具 ----------
 def http_get(url, headers=None, timeout=12, allow_redirects=True):
+    _pace_http()
+    check_monitor()
+    check_risk()
     if HAVE_REQUESTS:
         r = requests.get(url, headers=headers or {}, timeout=timeout,
                          allow_redirects=allow_redirects)
+        inspect_response(r.status_code, r.headers)
         return r.text, r.url, r.cookies
     req = urllib.request.Request(url, headers=headers or {})
     if not allow_redirects:
@@ -150,7 +191,7 @@ def http_get(url, headers=None, timeout=12, allow_redirects=True):
         op = urllib.request.build_opener(NoRedir)
     else:
         op = urllib.request.build_opener()
-    resp = op.open(req, timeout=timeout)
+    resp = guarded_open(op, req, timeout)
     return resp.read().decode('utf-8', 'ignore'), resp.geturl(), None
 
 
@@ -180,18 +221,14 @@ class Http:
 
     def get(self, url, headers=None, timeout=12):
         _pace_http()
+        check_monitor()
+        check_risk()
         if HAVE_REQUESTS:
             r = self.s.get(url, headers=headers or {}, timeout=timeout)
-            if r.status_code == 444 or r.headers.get('bdturing-verify'):
-                try:
-                    _path = urllib.parse.urlparse(url).path
-                except Exception:
-                    _path = '?'
-                _mark_risk('HTTP %s %s %s' % (
-                    r.status_code, 'bdturing' if r.headers.get('bdturing-verify') else '', _path))
+            inspect_response(r.status_code, r.headers)
             return r.text, r.cookies
         req = urllib.request.Request(url, headers=headers or {})
-        resp = self.op.open(req, timeout=timeout)
+        resp = guarded_open(self.op, req, timeout)
         return resp.read().decode('utf-8', 'ignore'), self.cj
 
     def cookie(self, name):
@@ -206,18 +243,36 @@ class Http:
 RISK_UNTIL = {'ts': 0.0, 'level': 0, 'last': 0.0}
 
 
+def risk_active():
+    return bool(RISK_UNTIL.get('blocked'))
+
+
+def check_risk():
+    if risk_active():
+        raise RuntimeError('平台限制：已停止出站请求')
+
+
 def _mark_risk(why):
-    now = time.time()
-    # 一小时没再触发就从 5 分钟重新开始；连续触发则翻倍（最长 30 分钟）
-    if now - RISK_UNTIL.get('last', 0) > 3600:
-        RISK_UNTIL['level'] = 0
-    RISK_UNTIL['level'] = min(4, int(RISK_UNTIL.get('level', 0)) + 1)
-    delay = min(1800, 300 * (2 ** (RISK_UNTIL['level'] - 1)))
-    if now > RISK_UNTIL['ts']:
-        log('⚠️ 抖音接口触发风控（%s），暂停轮询 %d 分钟，稍后自动恢复' % (
-            why, max(1, delay // 60)))
-    RISK_UNTIL['ts'] = max(RISK_UNTIL['ts'], now + delay)
-    RISK_UNTIL['last'] = now
+    if not risk_active():
+        RISK_UNTIL.update(blocked=True, ts=253402300799, last=time.time())
+        log('平台限制：停止请求，需人工检查后重启服务：' + why)
+
+
+def inspect_response(status, headers):
+    if status in (401, 403, 429, 444) or headers.get('bdturing-verify'):
+        _mark_risk('HTTP %s' % status)
+        check_risk()
+
+
+def guarded_open(op, req, timeout):
+    import urllib.error
+    try:
+        resp = op.open(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        inspect_response(e.code, e.headers)
+        raise
+    inspect_response(resp.status, resp.headers)
+    return resp
 
 
 def gen_ms_token(n=182):
@@ -344,6 +399,7 @@ class MiniWSClient:
         host = u.hostname
         port = u.port or 443
         path = u.path + ('?' + u.query if u.query else '')
+        check_monitor()
         raw = socket.create_connection((host, port), timeout=12)
         ctx = ssl.create_default_context()
         self.sock = ctx.wrap_socket(raw, server_hostname=host)
@@ -364,6 +420,9 @@ class MiniWSClient:
             resp += chunk
         head = resp.split(b'\r\n\r\n')[0].decode('latin1')
         if '101' not in head.split('\r\n')[0]:
+            status = head.split(' ')[1]
+            if status in ('401','403','429','444') or 'bdturing-verify' in head.lower():
+                _mark_risk('WebSocket 握手受限')
             raise IOError('握手失败: ' + head.split('\r\n')[0])
         self._buf = resp.split(b'\r\n\r\n', 1)[1]
 
@@ -397,8 +456,7 @@ class MiniWSClient:
         self.sock.sendall(bytes(head) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
 
     def _ping_loop(self):
-        while not self.stop.is_set():
-            time.sleep(5)
+        while not self.stop.wait(5):
             try:
                 self.send_ping(b'hb')
             except Exception:
@@ -447,13 +505,18 @@ class MiniWSClient:
         self.stop.set()
         try:
             if self.sock:
+                try:
+                    self.sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
                 self.sock.close()
         except Exception:
             pass
 
 
-def make_on_msg(room_id):
+def make_on_msg(room_id, st):
     def on_msg(payload, wsclient):
+        if not MONITOR_ENABLED or st['stop'].is_set(): return
         try:
             pf = parse_pushframe(payload)
             if not pf['payload']:
@@ -472,13 +535,15 @@ def make_on_msg(room_id):
             msgs = resp['messages']
             # 诊断：统计所有 method（每种首次出现打印一次，之后每 100 次打一次）
             for m in msgs:
+                if st['stop'].is_set():
+                    return
                 method = m['method'] or '(空method)'
                 # 电商福袋要用 author_id：从 RoomDataSync 里的 URL 参数抠出来
                 _pl = m.get('payload') or b''
                 if b'author_id' in _pl and room_id not in _author_ids:
                     _mm = re.search(rb'author_id(?:%3D|=)(\d{10,20})', _pl)
                     if _mm:
-                        _author_ids[room_id] = _mm.group(1).decode()
+                        remember_author(room_id, st, _mm.group(1).decode())
                 c = _diag_methods.get(method, 0) + 1
                 _diag_methods[method] = c
                 if c == 1 or c % 100 == 0:
@@ -489,8 +554,9 @@ def make_on_msg(room_id):
                 if info:
                     annotate_box(info)
                     with rooms_lock:
-                        if room_id in rooms:
-                            rooms[room_id]['luckybox'] = info
+                        if rooms.get(room_id) is not st or st['stop'].is_set():
+                            return
+                        st['luckybox'] = info
                     save_rooms()
                     kind = '超级福袋' if info.get('kind') == 'lottery' else '福袋'
                     log('房间%s 捕获%s「%s」→ 开奖 %s (估总时长 %s 分钟)' % (
@@ -510,6 +576,224 @@ def make_on_msg(room_id):
 
 STATE_DIR = os.environ.get('STATE_DIR', '/app/state')
 ROOMS_FILE = os.path.join(STATE_DIR, 'rooms.json')
+BLACKLIST_FILE = os.path.join(STATE_DIR, 'blacklist.json')
+_blacklist = []  # 仅由用户主动拉黑/解除时写入；使用 rooms_lock 保护
+FAVORITES_FILE = os.path.join(STATE_DIR, 'favorites.json')
+_favorites = []  # 仅由用户收藏及取消；与黑名单独立，黑名单始终优先
+
+
+def _identity_ids(*values):
+    return {str(v).strip() for v in values if v and str(v).strip().isdigit()}
+
+
+def _room_identity(key, st):
+    return (_identity_ids(key, st.get('room_id'), st.get('web_rid'), _web_rids.get(key)),
+            str(st.get('author_id') or _author_ids.get(key) or ''))
+
+
+def _blacklist_match_locked(ids, author_id=''):
+    return next((entry for entry in _blacklist
+                 if (author_id and entry.get('author_id') == str(author_id))
+                 or ids.intersection(entry['room_ids'])), None)
+
+
+def _favorite_match_locked(ids, author_id=''):
+    return next((entry for entry in _favorites
+                 if (author_id and entry.get('author_id') == str(author_id))
+                 or ids.intersection(entry['room_ids'])), None)
+
+
+def is_favorite(room_id='', author_id='', web_rid=''):
+    with rooms_lock:
+        return _favorite_match_locked(_identity_ids(room_id, web_rid), str(author_id or '')) is not None
+
+
+def favorites_snapshot():
+    with rooms_lock:
+        return [dict(e, room_ids=list(e['room_ids']),
+                     blocked=bool(_blacklist_match_locked(set(e['room_ids']), e['author_id'])))
+                for e in _favorites]
+
+
+def load_favorites():
+    with rooms_lock:
+        try:
+            with open(FAVORITES_FILE, encoding='utf-8') as f:
+                entries = json.load(f)['entries']
+        except FileNotFoundError:
+            entries = []
+        if not isinstance(entries, list) or any(
+                not isinstance(e, dict) or not isinstance(e.get('id'), str)
+                or not isinstance(e.get('room_ids'), list)
+                or not all(isinstance(v, str) and v.isdigit() for v in e['room_ids'])
+                or not isinstance(e.get('author_id'), str)
+                for e in entries):
+            raise ValueError('收藏文件格式错误，请检查 state/favorites.json')
+        _favorites[:] = entries
+
+
+def _save_favorites_locked(entries):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = FAVORITES_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'entries': entries}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, FAVORITES_FILE)
+    _favorites[:] = entries
+
+
+def set_favorite(key, enabled):
+    # 显式设置目标状态，防止重复点击或重试反转状态。
+    with rooms_lock:
+        st = rooms.get(key)
+        if st is None:
+            return None
+        ids, aid = _room_identity(key, st)
+        matches = [e for e in _favorites if
+                   (aid and e['author_id'] == aid) or ids.intersection(e['room_ids'])]
+        if enabled:
+            for e in matches:
+                ids.update(e['room_ids'])
+                aid = aid or e['author_id']
+            entry = {'id': matches[0]['id'] if matches else uuid.uuid4().hex,
+                     'author_id': aid, 'room_ids': sorted(ids),
+                     'name': st.get('name') or st.get('title') or key,
+                     'created_at': matches[0]['created_at'] if matches else int(time.time())}
+            _save_favorites_locked([e for e in _favorites if e not in matches] + [entry])
+        else:
+            entry = None
+            if matches:
+                _save_favorites_locked([e for e in _favorites if e not in matches])
+    log(('已收藏主播：' if enabled else '已取消收藏：') + (st.get('name') or key))
+    broadcast_state()
+    return {'favorite': enabled, 'entry': entry}
+
+
+def remove_favorite(entry_id):
+    with rooms_lock:
+        entry = next((e for e in _favorites if e['id'] == entry_id), None)
+        if entry is None:
+            return False
+        _save_favorites_locked([e for e in _favorites if e['id'] != entry_id])
+    log('已取消收藏：%s' % entry['name'])
+    broadcast_state()
+    return True
+
+
+def is_blacklisted(room_id='', author_id='', web_rid=''):
+    with rooms_lock:
+        return _blacklist_match_locked(_identity_ids(room_id, web_rid), str(author_id or '')) is not None
+
+
+def blacklist_snapshot():
+    with rooms_lock:
+        return [dict(e, room_ids=list(e['room_ids'])) for e in _blacklist]
+
+
+def load_blacklist():
+    # 先加载持久化黑名单，再恢复房间/启动自动筛选。
+    with rooms_lock:
+        try:
+            with open(BLACKLIST_FILE, encoding='utf-8') as f:
+                entries = json.load(f)['entries']
+        except FileNotFoundError:
+            entries = []
+        if not isinstance(entries, list) or any(
+                not isinstance(e, dict) or not isinstance(e.get('id'), str)
+                or not isinstance(e.get('room_ids'), list)
+                or not all(isinstance(v, str) and v.isdigit() for v in e['room_ids'])
+                or not isinstance(e.get('author_id'), str)
+                for e in entries):
+            raise ValueError('黑名单文件格式错误，请检查 state/blacklist.json')
+        _blacklist[:] = entries
+
+
+def _save_blacklist_locked(entries):
+    # 先成功写盘，再修改内存和监控列表，避免写入失败时界面误报已拉黑。
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = BLACKLIST_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'entries': entries}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, BLACKLIST_FILE)
+    _blacklist[:] = entries
+
+
+def blacklist_room(key):
+    # 用户手动拉黑；已知主播 ID 优先，同时记录当前房间号和短号。
+    with rooms_lock:
+        st = rooms.get(key)
+        if st is None:
+            return None
+        ids, aid = _room_identity(key, st)
+        # 合并重复条目；不按昵称匹配，避免误伤同名主播。
+        matches = [e for e in _blacklist if
+                   (aid and e.get('author_id') == aid) or ids.intersection(e['room_ids'])]
+        for e in matches:
+            ids.update(e['room_ids'])
+            aid = aid or e.get('author_id', '')
+        entry = {'id': matches[0]['id'] if matches else uuid.uuid4().hex,
+                 'author_id': aid, 'room_ids': sorted(ids),
+                 'name': st.get('name') or st.get('title') or key,
+                 'created_at': matches[0]['created_at'] if matches else int(time.time())}
+        _save_blacklist_locked([e for e in _blacklist if e not in matches] + [entry])
+        # 同一主播若已有多个直播间卡片，一并移除。
+        removed = []
+        for k, other in list(rooms.items()):
+            other_ids, other_aid = _room_identity(k, other)
+            if k == key or ids.intersection(other_ids) or (aid and other_aid == aid):
+                other['stop'].set()
+                rooms.pop(k)
+                removed.append(k)
+        save_rooms()
+    log('已手动拉黑：%s%s' % (entry['name'], '' if aid else '（暂未获取主播 ID，仅记录已知房间号）'))
+    broadcast_state()
+    return entry, removed
+
+
+def unblock_room(entry_id):
+    with rooms_lock:
+        entry = next((e for e in _blacklist if e['id'] == entry_id), None)
+        if entry is None:
+            return False
+        _save_blacklist_locked([e for e in _blacklist if e['id'] != entry_id])
+    log('已解除拉黑：%s' % entry['name'])
+    return True
+
+
+def stop_if_blacklisted(key, st):
+    # 主动添加的新房间可能在原有解析过程中才获得已拉黑的身份。
+    # 这里只匹配用户创建的条目，不自动新增黑名单。
+    with rooms_lock:
+        if rooms.get(key) is not st or st['stop'].is_set():
+            return st['stop'].is_set()
+        ids, aid = _room_identity(key, st)
+        if not _blacklist_match_locked(ids, aid):
+            return False
+        st['stop'].set()
+        rooms.pop(key, None)
+        save_rooms()
+    log('直播间%s 已在手动黑名单中，停止监控' % key)
+    broadcast_state()
+    return True
+
+
+def remember_author(key, st, aid):
+    # 缓存现有接口已返回的主播 ID，不发起额外查询。
+    if not aid:
+        return
+    with rooms_lock:
+        if rooms.get(key) is not st or st['stop'].is_set():
+            return
+        st['author_id'] = str(st.get('author_id') or aid)
+        _author_ids[key] = st['author_id']
+        ids, stable = _room_identity(key, st)
+        entry = _favorite_match_locked(ids, stable)
+        if entry and not entry['author_id']:
+            try:
+                updated = dict(entry, author_id=stable, room_ids=sorted(ids.union(entry['room_ids'])))
+                _save_favorites_locked([updated if e['id'] == entry['id'] else e for e in _favorites])
+            except OSError:
+                pass  # 收藏保留原始房间号；不影响原有监控
+    stop_if_blacklisted(key, st)
 
 
 def save_rooms():
@@ -518,36 +802,48 @@ def save_rooms():
         os.makedirs(STATE_DIR, exist_ok=True)
         with rooms_lock:
             data = {'rooms': [{'input': st.get('input') or st['room_id'],
-                               'auto': bool(st.get('auto')),
+                               'auto': bool(st.get('auto')), 'name': st.get('name',''), 'title': st.get('title',''),
                                'room_id': st.get('room_id') or '',
                                'web_rid': st.get('web_rid') or '',
-                               'luckybox': st.get('luckybox')} for st in rooms.values()]}
-        tmp = ROOMS_FILE + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, ROOMS_FILE)
+                               'author_id': str(st.get('author_id') or _author_ids.get(key) or ''),
+                               'luckybox': st.get('luckybox')} for key, st in rooms.items()]}
+            tmp = ROOMS_FILE + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, ROOMS_FILE)
     except Exception as e:
         log('[诊断] 保存房间列表失败 %s:%s' % (type(e).__name__, str(e)[:60]))
 
 
-def add_room(raw, auto=False, name=''):
+def add_room(raw, auto=False, name='', title='', initial=None, author_id='', web_rid='', resolved_room_id=''):
     """添加一个直播间（API 与启动恢复共用）。返回 (rid, 状态)。"""
-    rid, name = resolve_input(raw)
+    if at_monitor_limit():
+        return None, 'full'
+    rid, resolved_name = resolve_input(raw)
+    name = name or resolved_name
     if not rid:
         return None, 'bad'
-    known_ids, _ = tracked_ids()
-    if str(rid) in known_ids:
-        return rid, 'dup'
     with rooms_lock:
-        if rid in rooms:
+        ids = _identity_ids(rid, web_rid, resolved_room_id)
+        if _blacklist_match_locked(ids, str(author_id or '')):
+            return rid, 'blocked'
+        known_ids, known_authors = tracked_ids()
+        if ids.intersection(known_ids) or (auto and author_id and str(author_id) in known_authors):
             return rid, 'dup'
-        st = {'input': raw, 'room_id': rid, 'name': name or '', 'luckybox': None,
+        if len(rooms) >= monitor_limit():
+            return rid, 'full'
+        # 清除同 key 的旧缓存，避免误用之前开播留下的身份。
+        _author_ids.pop(rid, None)
+        _web_rids.pop(rid, None)
+        st = {'input': raw, 'room_id': resolved_room_id or rid, 'name': name or '', 'title': title, 'luckybox': annotate_box(initial) if initial else None,
               'status': '连接中', 'stop': threading.Event(),
               'thread': None, 'poll_thread': None, 'auto': bool(auto),
-              'web_rid': str(rid) if len(str(rid)) <= 13 else ''}
+              'web_rid': web_rid or (str(rid) if len(str(rid)) <= 13 else ''),
+              'author_id': str(author_id or '')}
         rooms[rid] = st
-    t = threading.Thread(target=ws_worker, args=(rid,), daemon=True)
-    p = threading.Thread(target=poll_worker, args=(rid,), daemon=True)
+        remember_author(rid, st, author_id)
+    t = threading.Thread(target=ws_worker, args=(rid, st), daemon=True)
+    p = threading.Thread(target=poll_worker, args=(rid, st), daemon=True)
     with rooms_lock:
         st['thread'] = t
         st['poll_thread'] = p
@@ -569,19 +865,33 @@ def load_rooms():
     if items is None:  # 兼容旧格式
         items = [{'input': x, 'auto': False} for x in (data.get('inputs') or [])]
     log('恢复上次的监控列表：%d 个房间' % len(items))
-    for it in items:
+    # 超过新上限时，优先恢复手动添加的房间，其次收藏主播；不额外查身份。
+    items = sorted(items, key=lambda it: (bool(it.get('auto')), not is_favorite(
+        it.get('room_id'), it.get('author_id'), it.get('web_rid'))) if isinstance(it, dict) else (False, True))
+    for idx, it in enumerate(items):
+        if at_monitor_limit():
+            log('已达总监控上限 %d，剩余 %d 个历史直播间未恢复' % (monitor_limit(), len(items)-idx))
+            break
         try:
             raw = it.get('input') if isinstance(it, dict) else it
             auto = bool(it.get('auto')) if isinstance(it, dict) else False
-            rid, state = add_room(raw, auto=auto)
+            rid, state = add_room(((it.get('room_id') or raw) if auto else it.get('web_rid') or it.get('room_id') or raw) if isinstance(it, dict) else raw,
+                                  auto=auto, name=it.get('name','') if isinstance(it,dict) else '',
+                                  title=it.get('title','') if isinstance(it,dict) else '',
+                                  author_id=it.get('author_id','') if isinstance(it,dict) else '',
+                                  web_rid=it.get('web_rid','') if isinstance(it,dict) else '',
+                                  resolved_room_id=it.get('room_id','') if isinstance(it,dict) else '')
+            if state != 'ok':
+                continue
             if rid and isinstance(it, dict):
                 with rooms_lock:
                     if rid in rooms:
+                        rooms[rid]['input'] = raw
                         if it.get('room_id'): rooms[rid]['room_id'] = it['room_id']
                         if it.get('web_rid'): rooms[rid]['web_rid'] = it['web_rid']
             if isinstance(it, dict) and it.get('luckybox') and rid:
                 lb = it['luckybox']
-                if lb.get('win_at', 0) > time.time():
+                if MONITOR_ENABLED and lb.get('win_at', 0) > time.time():
                     with rooms_lock:
                         if rid in rooms:
                             rooms[rid]['luckybox'] = lb
@@ -590,8 +900,22 @@ def load_rooms():
 
 
 # ---------- 自动筛选有超级福袋的直播间 ----------
-SCAN_CFG = {'max_viewers': 100, 'limit': 3, 'keyword': '',
+SCAN_CFG = {'max_viewers': 100, 'limit': 3, 'max_total': 10, 'keyword': '',
             'enabled': False, 'interval_min': 5}
+
+
+def monitor_limit():
+    try:
+        value = int(SCAN_CFG.get('max_total', 10))
+        return value if 1 <= value <= 200 else 10
+    except (ValueError, TypeError):
+        return 10
+
+
+def at_monitor_limit():
+    with rooms_lock:
+        return len(rooms) >= monitor_limit()
+
 SCAN_FILE = os.path.join(STATE_DIR, 'scan.json')
 SCAN_STATE = {'running': False, 'last': '尚未筛选', 'last_time': 0}
 _scan_lock = threading.Lock()
@@ -604,17 +928,17 @@ def load_scan_cfg():
         for k in SCAN_CFG:
             if k in d:
                 SCAN_CFG[k] = d[k]
+        SCAN_CFG['max_total'] = monitor_limit()
     except Exception:
         pass
 
 
-def save_scan_cfg():
-    try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        with open(SCAN_FILE, 'w', encoding='utf-8') as f:
-            json.dump(SCAN_CFG, f, ensure_ascii=False, indent=1)
-    except Exception as e:
-        log('[诊断] 保存筛选配置失败 %s:%s' % (type(e).__name__, str(e)[:60]))
+def save_scan_cfg(config=None):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = SCAN_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(SCAN_CFG if config is None else config, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, SCAN_FILE)
 
 
 def _viewer_count(d):
@@ -641,7 +965,7 @@ def tracked_ids():
                 v = st.get(f)
                 if v:
                     ids.add(str(v))
-            a = _author_ids.get(k)
+            a = st.get('author_id') or _author_ids.get(k)
             if a:
                 authors.add(str(a))
     return ids, authors
@@ -661,6 +985,11 @@ def scan_rooms(trigger='manual'):
         return
     SCAN_STATE['running'] = True
     try:
+        if at_monitor_limit():
+            msg = '已达总监控上限 %d，跳过本次筛选（未请求推荐流）' % monitor_limit()
+            SCAN_STATE.update(last=msg, last_time=time.time())
+            log('🔍 ' + msg)
+            return
         cfg = dict(SCAN_CFG)
         maxv = int(cfg.get('max_viewers') or 100)
         limit = max(1, int(cfg.get('limit') or 3))
@@ -672,7 +1001,9 @@ def scan_rooms(trigger='manual'):
             h['Cookie'] = DOUYIN_COOKIE
         cands = []
         seen = set()
+        skipped = set()
         for off in (0, 12, 24, 36):
+            if is_idle() or risk_active() or at_monitor_limit(): break
             if len(cands) >= 40:
                 break
             url = ('https://live.douyin.com/webcast/feed/?aid=6383&app_name=douyin_web'
@@ -688,7 +1019,12 @@ def scan_rooms(trigger='manual'):
                 rid = str(dd.get('id_str') or '')
                 ow = dd.get('owner') or {}
                 aid = str(ow.get('id_str') or '')
+                web_rid = str(ow.get('web_rid') or dd.get('web_rid') or '')
+                if not web_rid.isdigit(): web_rid = ''
                 if not rid or not aid:
+                    continue
+                if is_blacklisted(rid, aid, web_rid):
+                    skipped.add(rid)
                     continue
                 v = _viewer_count(dd)
                 if v > maxv:
@@ -701,28 +1037,50 @@ def scan_rooms(trigger='manual'):
                     continue
                 seen.add(rid)
                 cands.append({'room_id': rid, 'author_id': aid, 'nickname': nick,
-                              'title': title, 'viewers': v})
-        cands.sort(key=lambda x: x['viewers'])
+                              'title': title, 'viewers': v, 'web_rid': web_rid})
+        # 收藏只在原有推荐列表及原有筛选条件内优先；不增加推荐页数/请求。
+        cands.sort(key=lambda x: (not is_favorite(x['room_id'], x['author_id'], x.get('web_rid')), x['viewers']))
         added = 0
         checked = 0
         for c in cands:
-            if added >= limit:
+            if added >= limit or at_monitor_limit():
                 break
+            if is_blacklisted(c['room_id'], c['author_id'], c.get('web_rid')):
+                skipped.add(c['room_id'])
+                continue
             known_ids, known_authors = tracked_ids()
             if str(c['room_id']) in known_ids or str(c.get('author_id') or '') in known_authors:
                 continue
             checked += 1
-            info = fetch_ecom_lottery(http, c['room_id'], c['author_id'])
-            if info:
+            if is_idle() or risk_active() or at_monitor_limit():
+                break
+            info, _ = fetch_lottery_info(http, c['room_id'])
+            if is_blacklisted(c['room_id'], c['author_id'], c.get('web_rid')):
+                skipped.add(c['room_id'])
+                continue
+            if at_monitor_limit():
+                break
+            if not info and DOUYIN_COOKIE and not risk_active():
+                info = fetch_ecom_lottery(http, c['room_id'], c['author_id'])
+            if info and info.get('win_at', 0) <= time.time():
+                info = None
+            if info and MONITOR_ENABLED:
                 rid, state = add_room(c['room_id'], auto=True,
-                                      name=c['nickname'] or c['title'])
+                                      name=c['nickname'] or c['title'], title=c['title'], initial=info,
+                                      author_id=c['author_id'], web_rid=c.get('web_rid') or '')
+                if state == 'full':
+                    break
+                if state == 'blocked':
+                    skipped.add(c['room_id'])
                 if state == 'ok':
                     added += 1
                     log('🔍 自动筛选命中：%s（%d 人，福袋剩 %d 秒）' % (
                         c['nickname'] or c['room_id'], c['viewers'], info['delay']))
             time.sleep(0.35)
-        msg = ('筛选完成：候选 %d 个，检查 %d 个，加入 %d 个（人数<%d%s）' % (
-            len(cands), checked, added, maxv, ('，关键词=' + kw) if kw else ''))
+        msg = ('筛选完成：候选 %d 个，检查 %d 个，加入 %d 个，黑名单跳过 %d 个（人数<%d%s）' % (
+            len(cands), checked, added, len(skipped), maxv, ('，关键词=' + kw) if kw else ''))
+        with rooms_lock:
+            msg += ' · 当前监控 %d/%d' % (len(rooms), monitor_limit())
         SCAN_STATE['last'] = msg
         SCAN_STATE['last_time'] = time.time()
         log('🔍 ' + msg)
@@ -741,7 +1099,7 @@ def scan_loop():
     while True:
         time.sleep(15)
         try:
-            if SCAN_CFG.get('enabled'):
+            if MONITOR_ENABLED and SCAN_CFG.get('enabled'):
                 iv = max(1, int(SCAN_CFG.get('interval_min') or 5)) * 60
                 if time.time() - SCAN_STATE['last_time'] >= iv and not SCAN_STATE['running']:
                     scan_rooms('auto')
@@ -749,17 +1107,14 @@ def scan_loop():
             pass
 
 
-def ws_worker(room_id):
+def ws_worker(room_id, st):
     http = Http()
     uid = str(random.randint(700000000000000000, 900000000000000000))
     backoff = 3
-    with rooms_lock:
-        if room_id not in rooms:
-            return
-        st = rooms[room_id]
-    time.sleep(random.uniform(0.2, 4.0))   # 错峰启动
+    if st['stop'].wait(random.uniform(0.2, 4.0)):
+        return   # 错峰启动
     while not st['stop'].is_set():
-        while not st['stop'].is_set() and is_idle():
+        while not st['stop'].is_set() and (is_idle() or risk_active()):
             with rooms_lock:
                 st['status'] = '已暂停'
             st['stop'].wait(random.uniform(2, 7))
@@ -770,21 +1125,25 @@ def ws_worker(room_id):
             if not ttwid:
                 with rooms_lock:
                     st['status'] = '等待网络'
-                time.sleep(backoff); backoff = min(backoff * 2, 30); continue
+                st['stop'].wait(backoff); backoff = min(backoff * 2, 30); continue
+            if st['stop'].is_set():
+                break
             rid = resolve_room(http, room_id, ttwid)
             if not rid:
                 with rooms_lock:
                     st['status'] = '未开播/解析失败'
-                time.sleep(backoff); backoff = min(backoff * 2, 30); continue
+                st['stop'].wait(backoff); backoff = min(backoff * 2, 30); continue
             with rooms_lock:
                 st['status'] = '监听中'
                 st['room_id'] = rid
+            if stop_if_blacklisted(room_id, st):
+                break
             log('房间%s 就绪 → room_id=%s' % (room_id, rid))
             wss = build_wss(rid, uid)
             sig = gen_signature(wss)
             wss += '&signature=' + sig
-            log('[诊断] 房间%s 连接中 ttwid=%s... 签名长度=%d room_id=%s' % (
-                room_id, (ttwid or '')[:12], len(sig or ''), rid))
+            log('[诊断] 房间%s 连接中 签名长度=%d room_id=%s' % (
+                room_id, len(sig or ''), rid))
             # 关键：WS 也要带上完整登录 Cookie，否则只会推匿名可见的消息，
             # 超级福袋/电商福袋(WebcastLotteryMessage) 不会下发
             if DOUYIN_COOKIE:
@@ -794,17 +1153,23 @@ def ws_worker(room_id):
             else:
                 ck = 'ttwid=' + ttwid
             client = MiniWSClient(wss, {'cookie': ck, 'user-agent': UA},
-                                  make_on_msg(room_id))
+                                  make_on_msg(room_id, st))
             connect_at = time.time()
+            check_risk()
+            if st['stop'].is_set():
+                break
             client.connect()
+            if st['stop'].is_set():
+                client.close()
+                break
             backoff = 3
             with rooms_lock:
                 st['status'] = '已连接'
             broadcast_state()
             log('[诊断] 房间%s 握手成功,开始收消息' % room_id)
             def _watch_idle(cl, st_=st):
-                while not st_['stop'].is_set() and not cl.stop.is_set():
-                    if is_idle():
+                while not cl.stop.is_set():
+                    if st_['stop'].is_set() or is_idle() or risk_active():
                         with rooms_lock:
                             st_['status'] = '已暂停'
                         cl.close()
@@ -820,7 +1185,7 @@ def ws_worker(room_id):
             break
         with rooms_lock:
             st['status'] = '重连中'
-        time.sleep(backoff)
+        st['stop'].wait(backoff)
     log('房间%s 监听线程退出' % room_id)
 
 
@@ -873,7 +1238,7 @@ def fetch_lottery_info(http, room_id):
             'delay': max(0, draw - cur),
             'title': title,
             'keyword': keyword,
-            'kind': 'lottery',
+            'kind': 'lottery', 'category': 'ordinary',
         }, ''
     except Exception as e:
         return None, '%s:%s' % (type(e).__name__, str(e)[:60])
@@ -958,10 +1323,10 @@ _ECOM_Q = ("device_platform=webapp&aid=6383&channel=channel_pc_web&room_id=%s&au
            "&platform=PC&msToken=%s")
 
 
-def fetch_ecom_lottery(http, room_id, author_id, hint_pages=None):
+def fetch_ecom_lottery(http, room_id, author_id, hint_pages=None, stop=None):
     """GET /live/promotions/page/ —— 官方「全部商品」列表，其中 lottery_info 就是超级福袋。
        注意：网页版只能看到，参与会提示「请前往抖音APP参与抽奖」。"""
-    if not room_id or not author_id:
+    if not DOUYIN_COOKIE or not room_id or not author_id:
         return None
     h = {'User-Agent': DEFAULT_AB_UA, 'Referer': 'https://live.douyin.com/',
          'Accept': 'application/json'}
@@ -974,6 +1339,7 @@ def fetch_ecom_lottery(http, room_id, author_id, hint_pages=None):
         if hint_pages:
             pages = tuple(hint_pages) + pages
         for (offset, limit) in pages:
+            if stop is not None and stop.is_set(): return None
             q = _ECOM_Q % (room_id, author_id, offset, limit, gen_ms_token(180))
             ab = get_a_bogus(q, DEFAULT_AB_UA) or ''
             full = 'https://live.douyin.com/live/promotions/page/?%s&a_bogus=%s' % (
@@ -983,7 +1349,7 @@ def fetch_ecom_lottery(http, room_id, author_id, hint_pages=None):
                 continue
             d = json.loads(text)
             cand = _scan_ecom_lottery(d)
-            if cand and (best is None or cand['open_time'] < best['open_time']):
+            if cand and (best is None or cand['win_at'] < best['win_at']):
                 best = cand
             if best:
                 break
@@ -1007,10 +1373,11 @@ def _scan_ecom_lottery(d):
                 if isinstance(li, dict) and li.get('open_time'):
                     cand = {'open_time': int(li.get('open_time') or 0),
                             'server_time': int(li.get('server_time') or 0),
-                            'title': (o.get('title') or '超级福袋')[:40],
+                            'title': str(o.get('title') or '超级福袋'),
+                             'metadata': prize_metadata(o, li),
                             'activity_id': str(li.get('activity_id') or ''),
                             'status': li.get('activity_status')}
-                    if best is None or cand['open_time'] < best['open_time']:
+                    if cand['open_time'] > (cand['server_time'] or time.time()) and (best is None or cand['open_time'] < best['open_time']):
                         best = cand
                 for v in o.values():
                     walk(v)
@@ -1028,7 +1395,7 @@ def _scan_ecom_lottery(d):
             return None
         return {'box_id': best['activity_id'], 'win_at': win_at,
                 'delay': max(0, win_at - now), 'title': best['title'],
-                'keyword': '', 'kind': 'ecom'}
+                'keyword': '', 'kind': 'ecom', **best['metadata']}
 
 
 def get_author_id(http, web_rid):
@@ -1060,11 +1427,12 @@ def get_author_id(http, web_rid):
     return None
 
 
-def get_author_from_feed(http, room_id, want_name=False):
+def get_author_from_feed(http, room_id, want_name=False, stop=None):
     """兜底：从推荐 feed 里按 room_id 找主播 id（有些房间的 WS 消息里不带 author_id）。"""
     q = ('aid=6383&app_name=douyin_web&live_id=1&device_platform=web&count=12&offset=%s'
          '&msToken=%s')
     for off in (0, 12, 24, 36):
+        if stop is not None and stop.is_set(): return None
         try:
             full = 'https://live.douyin.com/webcast/feed/?' + (
                 q % (off, gen_ms_token(180)))
@@ -1091,10 +1459,11 @@ def get_author_from_feed(http, room_id, want_name=False):
     return None
 
 
-def get_author_from_page(http, room_id):
+def get_author_from_page(http, room_id, stop=None):
     """兜底 2：分享页/网页里自带 author_id 或主播 uid。"""
     for u in ('https://webcast.amemv.com/douyin/webcast/reflow/%s' % room_id,
               'https://live.douyin.com/%s' % room_id):
+        if stop is not None and stop.is_set(): return None
         try:
             h = {'User-Agent': UA}
             if DOUYIN_COOKIE:
@@ -1163,6 +1532,19 @@ def get_room_name(http, room_id):
         return ''
 
 
+def prize_metadata(product, lottery):
+    # Only explicit text is classified; unknown products remain unknown.
+    text = ' '.join(str(x.get(k) or '') for x in (product, lottery) for k in ('title','name','description','prize_name','prize_type'))
+    category = 'coupon' if re.search(r'优惠券|券码|低价购|购买资格|代金券|折扣券', text) else ('virtual' if re.search(r'兑换码|会员卡|充值卡|虚拟商品', text) else 'ecom_unknown')
+    prices = {}
+    for key in ('original_price_text','coupon_price_text','discount_text'):
+        for obj in (lottery, product):
+            v = obj.get(key)
+            if isinstance(v, str) and re.search(r'元|¥|￥', v):
+                prices[key] = v[:80]; break
+    return {'category': category, 'prices': prices}
+
+
 def annotate_box(info):
     """给福袋补上首次发现时间、估算总时长（按常见 3/5/10/15/20/30/45/60 分钟归类）。"""
     try:
@@ -1178,25 +1560,27 @@ def annotate_box(info):
     return info
 
 
-def poll_worker(room_id):
+def poll_worker(room_id, st):
     """定时轮询福袋：每 5 秒查三路接口 ——
        1) /webcast/lottery/melon/lottery_info/  普通福袋
        2) /webcast/luckybox/box/list/           超级/电商福袋列表
        3) /live/promotions/page/                电商「全部商品」里的 lottery_info.open_time
     """
     http = Http()
-    with rooms_lock:
-        if room_id not in rooms:
-            return
-        st = rooms[room_id]
     last_sig = ''
     log('[诊断] 房间%s 轮询线程启动' % room_id)
-    time.sleep(random.uniform(0.2, 4.0))   # 错峰启动
+    if st['stop'].wait(random.uniform(0.2, 4.0)):
+        return
+    while not st['stop'].is_set() and is_idle():
+        st['stop'].wait(1)
+    if st['stop'].is_set(): return
     # 起线程立刻解析一次名称/主播 id（reflow 接口，1 个请求）
     try:
         _i0 = get_room_info(http, st.get('room_id') or room_id)
         if _i0.get('owner_id'):
-            _author_ids[room_id] = _i0['owner_id']
+            remember_author(room_id, st, _i0['owner_id'])
+        if _i0.get('title'):
+            st['title'] = _i0['title']
         if _i0.get('nickname'):
             with rooms_lock:
                 st['name'] = _i0['nickname']
@@ -1205,9 +1589,11 @@ def poll_worker(room_id):
         pass
     # 电商超级福袋需要 author_id，只有 web_rid（短号）查得到
     author_info = None
+    if st['stop'].is_set(): return
     if len(str(room_id)) <= 13:
         author_info = get_author_id(http, room_id)
         if author_info:
+            remember_author(room_id, st, author_info.get('author_id'))
             log('[诊断] 房间%s 解析作者: author_id=%s room_id=%s' % (
                 room_id, author_info.get('author_id'), author_info.get('room_id')))
     while not st['stop'].is_set():
@@ -1231,13 +1617,14 @@ def poll_worker(room_id):
                 continue
             if cur['win_at'] < now - 5:
                 with rooms_lock:
-                    if room_id in rooms and rooms[room_id].get('luckybox'):
-                        rooms[room_id]['luckybox'] = None
+                    if rooms.get(room_id) is st and st.get('luckybox'):
+                        st['luckybox'] = None
                 save_rooms()
                 broadcast_state()
                 continue
 
         info, err = fetch_lottery_info(http, room_id)
+        if st['stop'].is_set(): break
 
         if not info:
             binfo, braw = fetch_box_list(http, room_id)
@@ -1247,6 +1634,7 @@ def poll_worker(room_id):
             elif braw and not isinstance(braw, list):
                 log('[诊断] 房间%s box/list 异常 %s' % (room_id, str(braw)[:120]))
 
+        if st['stop'].is_set(): break
         # WS 线程可能稍后才拿到 author_id，每轮都重试读取
         if not (author_info and author_info.get('author_id')):
             aid = _author_ids.get(room_id)
@@ -1259,18 +1647,20 @@ def poll_worker(room_id):
             if not aid and len(str(room_id)) <= 13:
                 ai = get_author_id(http, room_id)
                 if ai and ai.get('author_id'):
-                    _author_ids[room_id] = ai['author_id']
-                    _web_rids[room_id] = str(room_id)
+                    remember_author(room_id, st, ai['author_id'])
                     with rooms_lock:
-                        st['web_rid'] = str(room_id)
+                        if rooms.get(room_id) is st and not st['stop'].is_set():
+                            _web_rids[room_id] = str(room_id)
+                            st['web_rid'] = str(room_id)
                     aid = ai['author_id']
+            if st['stop'].is_set(): break
             if not aid:
                 # 每 12 轮（约 1 分钟）从 feed 兜底找一次
                 poll_worker._feed_try = getattr(poll_worker, '_feed_try', 0) + 1
                 if poll_worker._feed_try % 12 == 1:
-                    fa = get_author_from_feed(http, room_id) or get_author_from_page(http, room_id)
+                    fa = get_author_from_feed(http, room_id, stop=st['stop']) or get_author_from_page(http, room_id, stop=st['stop'])
                     if fa:
-                        _author_ids[room_id] = fa
+                        remember_author(room_id, st, fa)
                         aid = fa
             if aid:
                 author_info = {'author_id': aid, 'room_id': st.get('room_id') or room_id,
@@ -1278,17 +1668,21 @@ def poll_worker(room_id):
                 log('[诊断] 房间%s 获得 author_id=%s' % (room_id, aid))
 
 
+        if st['stop'].is_set(): break
         # 解析直播间名称（拿到一次就缓存；没拿到时每 5 轮再试，避免多余请求）
         if (not st.get('name') or room_id not in _author_ids) and st.get('cyc', 0) % 5 == 0:
             info2 = get_room_info(http, st.get('room_id') or room_id)
+            if info2.get('title'):
+                st['title'] = info2['title']
             nm = info2.get('nickname') or ''
             # reflow 里的主播 id 正好用来查电商福袋
             if info2.get('owner_id'):
-                _author_ids[room_id] = info2['owner_id']
+                remember_author(room_id, st, info2['owner_id'])
+            if st['stop'].is_set(): break
             if not nm:
                 nm = (author_info or {}).get('nickname') or ''
             if not nm:
-                fi = get_author_from_feed(http, room_id, want_name=True)
+                fi = get_author_from_feed(http, room_id, want_name=True, stop=st['stop'])
                 if isinstance(fi, dict):
                     nm = fi.get('nickname') or ''
             if not nm:
@@ -1304,6 +1698,7 @@ def poll_worker(room_id):
             author_info = {'author_id': _author_ids[room_id],
                            'room_id': st.get('room_id') or room_id}
 
+        if st['stop'].is_set(): break
         st['cyc'] = st.get('cyc', 0) + 1
         # 电商接口需要登录态、每次 1 个请求，且每 2 轮（约 25 秒）查一次，降低风控压力
         _ecom_every = 2  # 每 2 轮查一次电商福袋（普通≈24秒，低频≈60秒）
@@ -1311,27 +1706,30 @@ def poll_worker(room_id):
                 and st['cyc'] % _ecom_every == 1):
             einfo = fetch_ecom_lottery(http, author_info.get('room_id') or room_id,
                                        author_info.get('author_id'),
-                                       st.get('ecom_hint'))
+                                       st.get('ecom_hint'), stop=st['stop'])
             if einfo:
                 info = einfo
                 err = ''
 
+        if st['stop'].is_set(): break
         # 之前捕获的福袋如果已经开奖（接口可能不再返回它），也要清掉，否则页面一直停在 00:00
         cur = st.get('luckybox')
         if cur and cur.get('win_at') and cur['win_at'] < int(time.time()) - 5:
             with rooms_lock:
-                if room_id in rooms and rooms[room_id].get('luckybox'):
-                    rooms[room_id]['luckybox'] = None
+                if rooms.get(room_id) is st and st.get('luckybox'):
+                    st['luckybox'] = None
             save_rooms()
             info = None
             last_sig = ''
             broadcast_state()
 
+        if not MONITOR_ENABLED:
+            continue
         if info and info['win_at'] < int(time.time()) - 5:
             # 福袋已开奖，接口还会返回它一会儿 —— 清掉，避免页面一直停在 00:00
             with rooms_lock:
-                if room_id in rooms and rooms[room_id].get('luckybox'):
-                    rooms[room_id]['luckybox'] = None
+                if rooms.get(room_id) is st and st.get('luckybox'):
+                    st['luckybox'] = None
             info = None
             last_sig = ''
             broadcast_state()
@@ -1343,9 +1741,10 @@ def poll_worker(room_id):
                 info['first_seen'] = int(time.time())
                 annotate_box(info)
                 with rooms_lock:
-                    if room_id in rooms:
-                        rooms[room_id]['luckybox'] = info
-                        st['auto_quiet_at'] = None
+                    if rooms.get(room_id) is not st or st['stop'].is_set():
+                        break
+                    st['luckybox'] = info
+                    st['auto_quiet_at'] = None
                 save_rooms()
                 log('房间%s 轮询捕获福袋「%s」→ 开奖 %s (首次发现距开奖约 %d 分钟，估总时长 %s 分钟)' % (
                     room_id, info['title'], int(info['win_at']),
@@ -1367,6 +1766,10 @@ def poll_worker(room_id):
             poll_worker._errc = getattr(poll_worker, '_errc', 0) + 1
             if poll_worker._errc % 10 == 1:
                 log('[诊断] 房间%s 轮询 %s' % (room_id, err))
+        if not MONITOR_ENABLED:
+            st['auto_quiet_at'] = None
+            st['luckybox'] = None
+            continue
         # 自动筛选加入的房间：连续 AUTO_IDLE_REMOVE_SEC 秒没有福袋就自动移除
         if st.get('auto'):
             now = time.time()
@@ -1378,7 +1781,8 @@ def poll_worker(room_id):
                     st['auto_quiet_at'] = now
                 elif now - st['auto_quiet_at'] >= AUTO_IDLE_REMOVE_SEC:
                     with rooms_lock:
-                        rooms.pop(room_id, None)
+                        if rooms.get(room_id) is st:
+                            rooms.pop(room_id, None)
                     st['stop'].set()
                     save_rooms()
                     broadcast_state()
@@ -1394,18 +1798,19 @@ def broadcast_state():
     with rooms_lock:
         snap = rooms_snapshot()
     broadcast({'type': 'rooms', 'rooms': snap,
-               'idle': is_idle(),
-               'poll_interval': POLL_INTERVAL})
+               'idle': is_idle(), 'monitor_enabled': MONITOR_ENABLED,
+               'poll_interval': POLL_INTERVAL, 'max_total': monitor_limit()})
 
 
 def rooms_snapshot():
     out = []
     for rid, st in rooms.items():
         out.append({'input': st['input'], 'room': rid,
-                    'room_id': st.get('room_id', ''), 'status': st['status'],
-                    'luckybox': st['luckybox'], 'web_rid': st.get('web_rid') or '',
-                    'name': st.get('name') or '', 'auto': bool(st.get('auto')),
-                    'author_id': _author_ids.get(rid) or '',
+                    'room_id': st.get('room_id', ''), 'status': st['status'] if MONITOR_ENABLED else '已暂停',
+                    'luckybox': st['luckybox'] if MONITOR_ENABLED else None, 'web_rid': st.get('web_rid') or '',
+                    'name': st.get('name') or '', 'title': st.get('title') or '', 'auto': bool(st.get('auto')),
+                    'author_id': st.get('author_id') or _author_ids.get(rid) or '',
+                    'favorite': bool(_favorite_match_locked(*_room_identity(rid, st))),
                     'auto_quiet_at': st.get('auto_quiet_at')})
     return out
 
@@ -1485,7 +1890,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _authorized(self):
+        expected = 'Basic ' + base64.b64encode(('admin:' + ADMIN_PASSWORD).encode()).decode()
+        if ADMIN_PASSWORD and hmac.compare_digest(self.headers.get('Authorization', ''), expected):
+            return True
+        self.send_response(401)
+        self.send_header('WWW-Authenticate', 'Basic realm="Fudai"')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        return False
+
+    def _same_origin(self):
+        origin = self.headers.get('Origin')
+        host = self.headers.get('Host', '')
+        if origin and origin in ('http://' + host, 'https://' + host):
+            return True
+        self._json({'ok': False, 'msg': '来源验证失败'}, 403)
+        return False
+
     def do_GET(self):
+        if not self._authorized(): return
         u = urllib.parse.urlparse(self.path)
         path = u.path
         qs = urllib.parse.parse_qs(u.query)
@@ -1499,14 +1923,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 snap = rooms_snapshot()
             self._json({'rooms': snap, 'logs': logs[-40:], 'server_time': time.time(),
                         'cookie': cookie_status(),
-                        'idle': _was_idle,
-                        'poll_interval': POLL_INTERVAL})
+                        'idle': _was_idle, 'monitor_enabled': MONITOR_ENABLED,
+                        'poll_interval': POLL_INTERVAL, 'max_total': monitor_limit()})
         elif path == '/api/debug':
             self._json({'last_client_age': round(time.time() - LAST_CLIENT['ts'], 1),
                         'clients': len(clients), 'idle': is_idle(),
                         'risk_until': RISK_UNTIL['ts']})
         elif path == '/api/cookie':
             self._json(cookie_status())
+        elif path == '/api/blacklist':
+            self._json({'ok': True, 'entries': blacklist_snapshot()})
+        elif path == '/api/favorites':
+            self._json({'ok': True, 'entries': favorites_snapshot()})
         elif path == '/api/scan/status':
             self._json({'ok': True, 'config': SCAN_CFG, 'state': SCAN_STATE})
         elif path == '/api/list':
@@ -1515,7 +1943,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 snap = rooms_snapshot()
             self._json({'ok': True, 'rooms': snap})
         elif path == '/ws':
-            self._ws_upgrade()
+            if self._same_origin(): self._ws_upgrade()
         else:
             self.send_response(404); self.end_headers()
 
@@ -1541,11 +1969,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with rooms_lock:
             snap = rooms_snapshot()
         ws.send_text(json.dumps({'type': 'init', 'rooms': snap, 'logs': logs[-40:],
-                                 'server_time': time.time()}, ensure_ascii=False))
+                                 'server_time': time.time(), 'monitor_enabled': MONITOR_ENABLED,
+                                 'max_total': monitor_limit()}, ensure_ascii=False))
         ws.loop()
         self.close_connection = True
 
     def do_POST(self):
+        if not self._authorized() or not self._same_origin(): return
         u = urllib.parse.urlparse(self.path)
         path = u.path
         qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
@@ -1556,19 +1986,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.rfile.read(min(n, 200000))
         except Exception:
             body = b''
-        if path == '/api/scan/config':
-            for k in ('max_viewers', 'limit', 'interval_min'):
-                if k in qs:
-                    try: SCAN_CFG[k] = int(qs[k][0])
-                    except Exception: pass
-            if 'keyword' in qs: SCAN_CFG['keyword'] = qs['keyword'][0]
-            if 'enabled' in qs: SCAN_CFG['enabled'] = qs['enabled'][0] not in ('0', 'false', 'no', '')
-            save_scan_cfg()
-            log('自动筛选配置：人数<%s，一次加入%s个，关键词=%r，定时=%s（%s分钟）' % (
-                SCAN_CFG['max_viewers'], SCAN_CFG['limit'], SCAN_CFG['keyword'],
-                '开' if SCAN_CFG['enabled'] else '关', SCAN_CFG['interval_min']))
-            self._json({'ok': True, 'config': SCAN_CFG})
+        if path == '/api/monitor':
+            val = qs.get('enabled', [''])[0]
+            if val not in ('0', '1'):
+                self._json({'ok': False}, 400); return
+            try:
+                set_monitor(val == '1')
+            except OSError:
+                self._json({'ok': False, 'msg': '无法保存监控设置'}, 500); return
+            self._json({'ok': True, 'monitor_enabled': MONITOR_ENABLED})
+        elif path == '/api/scan/config':
+            with rooms_lock:
+                config = dict(SCAN_CFG)
+                for k in ('max_viewers', 'limit', 'interval_min', 'max_total'):
+                    if k in qs:
+                        try:
+                            value = int(qs[k][0])
+                            if value < 1 or (k == 'max_total' and value > 200):
+                                raise ValueError()
+                            config[k] = value
+                        except (ValueError, TypeError):
+                            self._json({'ok': False, 'msg': '筛选数值必须为正整数，总监控上限为 1–200'}, 400); return
+                if 'keyword' in qs: config['keyword'] = qs['keyword'][0]
+                if 'enabled' in qs: config['enabled'] = qs['enabled'][0] not in ('0', 'false', 'no', '')
+                if int(config.get('max_total', 10)) < len(rooms):
+                    self._json({'ok': False, 'msg': '当前有 %d 个直播间，请先移除到新上限以内' % len(rooms)}, 409); return
+                try:
+                    save_scan_cfg(config)
+                except OSError:
+                    self._json({'ok': False, 'msg': '保存筛选配置失败'}, 500); return
+                SCAN_CFG.update(config)
+            log('自动筛选配置：人数<%s，一次加入%s个，总上限%s个，关键词=%r，定时=%s（%s分钟）' % (
+                config['max_viewers'], config['limit'], monitor_limit(), config['keyword'],
+                '开' if config['enabled'] else '关', config['interval_min']))
+            broadcast_state()
+            self._json({'ok': True, 'config': config})
         elif path == '/api/scan/now':
+            if not MONITOR_ENABLED:
+                self._json({'ok': False, 'msg': '请先开始监控'}, 409); return
             threading.Thread(target=scan_rooms, args=('manual',), daemon=True).start()
             self._json({'ok': True, 'running': True})
         elif path == '/api/clear_auto':
@@ -1583,6 +2038,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             broadcast_state()
             self._json({'ok': True, 'removed': len(removed)})
         elif path == '/api/cookie':
+            if os.environ.get('ALLOW_COOKIE_UPDATE') != '1':
+                self._json({'ok': False, 'msg': '默认禁止网页提交 Cookie；仅在本机回环地址或可信 HTTPS 部署后启用'}, 403); return
             val = (qs.get('value', [''])[0] or '').strip()
             if not val and body:
                 txt = body.decode('utf-8', 'ignore').strip()
@@ -1598,19 +2055,59 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({'ok': False, 'msg': 'Cookie 不能为空'}, 400); return
             cs = save_cookie(val)
             log('已更新 Cookie（%s）' % (cs.get('expire_text') or '无 sid_guard'))
-            restart_all_rooms()
+            if MONITOR_ENABLED: restart_all_rooms()
             broadcast_state()
             self._json({'ok': True, 'cookie': cs})
         elif path == '/api/add':
+            if not MONITOR_ENABLED:
+                self._json({'ok': False, 'msg': '请先开始监控'}, 409); return
             raw = (qs.get('url', [''])[0] or '').strip()
             rid, state = add_room(raw)
+            if state == 'full':
+                self._json({'ok': False, 'msg': '已达总监控上限 %d，请先移除一个直播间或调整上限' % monitor_limit()}, 409); return
             if not rid:
                 self._json({'ok': False, 'msg': '无法识别，请粘分享链接或房间号'}, 400); return
+            if state == 'blocked':
+                self._json({'ok': False, 'msg': '直播间已被拉黑，请先在黑名单中解除'}, 409); return
             if state == 'dup':
                 self._json({'ok': True, 'room': rid, 'msg': '已在监控列表', 'dup': True})
                 return
             save_rooms()
             self._json({'ok': True, 'room': rid})
+        elif path == '/api/favorites/set':
+            rid = (qs.get('room', [''])[0] or '').strip()
+            val = qs.get('enabled', [''])[0]
+            if val not in ('0', '1'):
+                self._json({'ok': False, 'msg': '收藏参数错误'}, 400); return
+            try:
+                result = set_favorite(rid, val == '1')
+            except OSError:
+                self._json({'ok': False, 'msg': '收藏保存失败'}, 500); return
+            if result is None:
+                self._json({'ok': False, 'msg': '直播间已不在监控列表，请刷新'}, 404); return
+            self._json(dict(result, ok=True))
+        elif path == '/api/favorites/remove':
+            try:
+                removed = remove_favorite((qs.get('id', [''])[0] or '').strip())
+            except OSError:
+                self._json({'ok': False, 'msg': '收藏保存失败'}, 500); return
+            self._json({'ok': True, 'removed': removed})
+        elif path == '/api/blacklist/add':
+            rid = (qs.get('room', [''])[0] or '').strip()
+            try:
+                result = blacklist_room(rid)
+            except OSError:
+                self._json({'ok': False, 'msg': '黑名单保存失败，未移除直播间'}, 500); return
+            if result is None:
+                self._json({'ok': False, 'msg': '直播间已不在监控列表，请刷新'}, 404); return
+            entry, removed = result
+            self._json({'ok': True, 'entry': entry, 'removed': removed})
+        elif path == '/api/blacklist/remove':
+            try:
+                removed = unblock_room((qs.get('id', [''])[0] or '').strip())
+            except OSError:
+                self._json({'ok': False, 'msg': '黑名单保存失败'}, 500); return
+            self._json({'ok': True, 'removed': removed})
         elif path == '/api/remove':
             rid = (qs.get('room', [''])[0] or '').strip()
             with rooms_lock:
@@ -1642,12 +2139,16 @@ class Server(ThreadingMixIn, socketserver.TCPServer):
 
 
 if __name__ == '__main__':
+    if len(ADMIN_PASSWORD) < 12:
+        raise SystemExit('请设置至少12字符的 ADMIN_PASSWORD')
     print('=' * 46)
     print(' 福袋倒计时·自动嗅探  多直播间版  [v8-AB]')
     print(' 本机打开: http://127.0.0.1:%d' % PORT)
     print(' 签名: abogus(纯query)  Cookie: %s' %
           ('已设置' if DOUYIN_COOKIE else '未设(仅普通福袋)'))
     print('=' * 46, flush=True)
+    load_blacklist()
+    load_favorites()
     load_scan_cfg()
     touch_client()
     with Server(('0.0.0.0', PORT), Handler) as httpd:
